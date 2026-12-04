@@ -1,0 +1,31 @@
+[project]
+name = "ytb"
+version = "0.0.0"
+requires-python = ">=3.12"
+dependencies = ["engine", "sim", "server"]
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.6", "httpx2"]
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = ["engine", "sim", "server"]
+
+[tool.uv.sources]
+engine = { workspace = true }
+sim = { workspace = true }
+server = { workspace = true }
+
+[tool.pytest.ini_options]
+testpaths = ["engine/tests", "sim/tests", "server/tests", "tts", "tools"]
+python_files = ["test_*.py"]
+
+[tool.ruff]
+line-length = 100
+extend-exclude = ["web"]
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+[tool.ruff.lint.isort]
+known-first-party = ["engine", "sim", "server"]
