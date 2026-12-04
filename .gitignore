@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+node_modules/
+/web/dist/
+/sim/out/
+/art/out/
+.claude/settings.local.json
+.claude/worktrees/
+.DS_Store
+/.make/

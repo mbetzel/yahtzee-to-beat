@@ -1,0 +1,15 @@
+{
+  "SaveName": "Yahtzee to Beat",
+  "GameMode": "Yahtzee to Beat",
+  "Gravity": 0.5,
+  "PlayArea": 0.5,
+  "Table": "Table_RPG",
+  "Sky": "Sky_Museum",
+  "Note": "",
+  "Rules": "",
+  "LuaScript": "",
+  "LuaScriptState": "",
+  "XmlUI": "",
+  "ObjectStates": [],
+  "VersionNumber": "v13.2"
+}
