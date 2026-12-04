@@ -155,6 +155,7 @@ Engine: implement 0.1.0 per README + `spec/game.yaml`. Every `options` key is a 
   - (3) Rework die set toward d6 variants, d8/d12 as probes only, drop d20; model excitement vs balance → `dice`, `options.die_set`, M4, A15.
   - (4) Balatro path for weak hands → per-die level growth weighted to weak categories, unlockable Pair/Two Pair, more extra boxes for weak categories, weak_* probes → M6, A13.
 - 2026-12-03 user: placement default = share, sim (A16) decides · turn-order space affects next round only · turn-order space gives nothing else. All match designer defaults.
+- 2026-12-03 user: plan approved → sim.
 
 ## Results
 
