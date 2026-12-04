@@ -14,7 +14,7 @@ description: Run or resume a game-design iteration through the gated pipeline (d
 | sim | `designer` mode=review | **Gate**: show Results. Iterate → Status `iterated`, start NNN+1 (same branch) seeded with the recommended changes. Proceed → `validated` |
 | validated | `art` (sets `art`) | commit `feat(art): …`. **Gate**: user reviews `dist/pnp/`; on approval set `build` |
 | build | `app` and `tts` in parallel (two Agent calls, one message) | commit each scope; set `built` |
-| built | Producer release: CHANGELOG entry; README/spec/targets versions all equal plan's, `uv run python tools/check.py --release`, commit `docs(rules): release vX.Y.Z`, push, PR, tag `rules-vX.Y.Z` after merge | Status `released` |
+| built | Producer release: CHANGELOG entry; README/spec/targets versions all equal plan's, `make release`, commit `docs(rules): release vX.Y.Z`, push, PR, tag `rules-vX.Y.Z` after merge | Status `released` |
 
 On resume, Status `propose`, `sim-review` or `art` means a gate is pending: re-present it, don't re-run the agent.
 

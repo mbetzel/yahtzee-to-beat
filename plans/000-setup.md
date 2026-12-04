@@ -74,5 +74,6 @@ Python 3.14 + uv workspace (`engine`, `sim`, `server`), pytest, ruff. Node 26 + 
 ## Build notes
 - Stage statuses: `propose|approved|sim|sim-review|iterated|validated|art|build|built|released` (CLAUDE.md, `/iterate`).
 - `spec/targets.yaml` tracks per-target rules version; `tools/check.py` warns on drift, `--release` fails.
-- Deviations: no Makefile (no `make` in WSL; commands in CLAUDE.md). Web lint = oxlint (Vite default). Test client uses `httpx2` (Starlette deprecation). Python pinned 3.14 via `.python-version`.
+- Added Makefile (user installed make): `check`, `dev`, stamp-tracked `dist` (art → pnp, tts), `release`. API port 8787 (8000 taken locally).
+- Deviations: Web lint = oxlint (Vite default). Test client uses `httpx2` (Starlette deprecation). Python pinned 3.14 via `.python-version`.
 - Art/PDF deps (cairosvg/reportlab) deferred to first `art` stage.

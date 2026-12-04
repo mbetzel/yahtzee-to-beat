@@ -27,12 +27,11 @@ Board game design repo. You are the **Producer**: you never do stage work yourse
 
 ## Conventions
 - Semver for rules: patch = wording/clarity, minor = balance/tuning, major = core mechanic change. Pre-1.0 while designing.
-- Conventional commits, scope = top dir: `feat(engine): …`, `docs(rules): …`, `chore: …`. Hook: `git config core.hooksPath tools/hooks`.
+- Conventional commits, scope = top dir: `feat(engine): …`, `docs(rules): …`, `chore: …`. Hook enabled by `make setup`.
 - One branch + PR to `main` per iteration: `iter/NNN-slug`. Commit after each stage.
 - Token economy: terse tables over prose, no duplicated data, raw sim output only in ignored `sim/out/`.
 
-## Commands
-- `uv sync` · `uv run pytest` · `uv run ruff check .` · `uv run python tools/check.py [--release]`
-- `uv run python -m sim -n 10000` · `uv run uvicorn server.app:app --reload`
-- `cd web && npm ci && npm run dev` (proxies `/api` → :8000) · `npm run build`
-- `uv run python art/render.py` · `uv run python pnp/build.py` · `uv run python tts/build.py`
+## Commands (`make` lists all)
+- `make setup` once · `make check` = everything CI runs · `make release` pre-release gate
+- `make sim N=10000 BOTS=random,greedy SEED=1` · `make dev` api :8787 + web :5173
+- `make dist` rebuilds stale assets in order (art → pnp, tts); or `make art|pnp|tts`
