@@ -1,5 +1,5 @@
 # 001 — Dieabolical: node-and-spoke Yahtzee prototype
-Status: approved | Rules: 0.0.0 → 0.1.0 | Date: 2026-12-03
+Status: sim | Rules: 0.0.0 → 0.1.0 | Date: 2026-12-03
 
 ## Goal
 Model the core node-and-spoke loop statistically; find which parts of the open design space are viable. Not a full solution to every open area.
