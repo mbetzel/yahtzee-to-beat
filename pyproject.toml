@@ -27,5 +27,8 @@ line-length = 100
 extend-exclude = ["web"]
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]
+[tool.ruff.lint.per-file-ignores]
+"sim/sim/report.py" = ["E501"]
+
 [tool.ruff.lint.isort]
 known-first-party = ["engine", "sim", "server"]

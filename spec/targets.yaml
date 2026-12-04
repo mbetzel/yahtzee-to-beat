@@ -1,6 +1,6 @@
 # Rules version each target implements. Owning agent bumps its line when done.
-engine: 0.0.0  # sim
-sim: 0.0.0     # sim
+engine: 0.1.0  # sim
+sim: 0.1.0     # sim
 server: 0.0.0  # app
 web: 0.0.0     # app
 art: 0.0.0     # art

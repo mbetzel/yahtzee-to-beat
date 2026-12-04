@@ -99,7 +99,7 @@ options:
   die_set:      [d6, d6+poly]            # d6: core variants only | d6+poly: also d8, d12 (probe)
   level_mode:   [per_die, mult, flat]
   level_scale:  [1.0, 0.5, 1.5]
-  action_phase: [on, off]                # off = baseline (no Action board), for snowball comparison
+  action_phase: ["on", "off"]            # off = baseline (no Action board), for snowball comparison
 
 # Supply sizes are placeholders until sim reports p95 usage (plan 001 A10).
 components:
