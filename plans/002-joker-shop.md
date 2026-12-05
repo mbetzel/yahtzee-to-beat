@@ -1,5 +1,5 @@
 # 002 — Dieabolical: joker shop + 001 fixes
-Status: approved | Rules: 0.1.0 → 0.2.0 | Date: 2026-12-04
+Status: sim | Rules: 0.1.0 → 0.2.0 | Date: 2026-12-04
 
 ## Goal
 Apply the 001 sim-review fixes. Replace static combo upgrades with a Balatro-style joker shop, so weak-hand builds are viable and players spread across different strategies instead of converging on one.
