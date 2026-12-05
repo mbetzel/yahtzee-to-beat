@@ -1,5 +1,5 @@
 # 002 — Dieabolical: joker shop + 001 fixes
-Status: sim | Rules: 0.1.0 → 0.2.0 | Date: 2026-12-04
+Status: sim-review | Rules: 0.1.0 → 0.2.0 | Date: 2026-12-04
 
 ## Goal
 Apply the 001 sim-review fixes. Replace static combo upgrades with a Balatro-style joker shop, so weak-hand builds are viable and players spread across different strategies instead of converging on one.
@@ -228,5 +228,111 @@ Total ≈ 400k games (the A28 scorecard is ~200k).
 - Component risk: variant d6 as blank + stickers conflicts with the user's dislike of stickering. Options: pre-made custom dice (cost), coloured standard d6 with a face-mapping card, or fewer variant types.
 
 ## Results
+Source: `sim/reports/002.md` (407k games, 190 configs, seed 1). Bots are heuristics. The drafter is beaten by every fixed-archetype bot (A20), by `rush_pull` and by `scratcher`, so it under-invests early and its mirror results are a floor, not optimal play. Where marked †, the designer ran spot-check probes with temporary monkeypatches (2000 games, 2p unless noted, calibrated values, the sim's own runner; no repo code changed; throwaway scripts, not committed).
+
+**Per assumption** (default = spaces × shared; 2p / 4p)
+| id | verdict | numbers | note |
+|---|---|---|---|
+| A1 | PASS | drafter–greedy+ 61.3% | |
+| A1b | PASS | +38.6% / +31.9% | jokers=off 311 / 300; jokers add ≈ +44 |
+| A2 | PASS | action-die rounds 72% / 71%; box ≠ max 15.5% | |
+| A3 | FAIL | picks: keep 1%, pull 2–3%. Ablation 2p: shop 11.6, pull 8.6, cash_in 4.9pp; add/chip/remove/keep −1.4…+1.3pp; **turn_order −3.8 / −5.3pp** (barred bot wins more) | Only 3 spaces carry value. Add die is picked 26% but worth 0.4pp. Turn order is a trap. |
+| A4 | FAIL | rush 60.0 / 59.3 / 58.3% at 12 / 10 / 8; pick 2.3 / 4.3 / 7.3%. † flat14 59.5%, flat16 56.2%, pull_max 6 59.3%, 4p rush 36.2% (fair 25) | **Pull is the engine and the drafter undervalues it.** Cost barely moves rush. |
+| A5 | PASS | 100% / 100% | |
+| A6 | PASS | 49.9/50.1; 4p 24.1–26.8 | |
+| A7 | PASS | 66.4 vs off 71.5; 4p 46.8 vs 55.4 | The board damps snowballing. |
+| A8 | PASS | 4p bumped 13.8% | |
+| A9 | PASS (hollow) | add+remove 32.6%; die_X 44.0–54.5% | Within band, but ablation ≈ 0pp and die-synergy incidence 4–5% with edge ≈ 0. **Variant dice barely matter.** |
+| A9b | FAIL | jokers_only: consumables 31% ✓; Pull r13 5.35 / 5.26 (≥5.8) | Pull-starved |
+| A10 | PASS | 4p dice p95 14; stock-outs d6hi 6.7%, d6odd 7.1%; chips p95 7 | |
+| A11 | **FAIL** | scratcher 67.5% (001: 13.6%). † scratch keeps ≤2 Action dice: 23.5%; ≤0: 1.1%; mirror score unchanged (352.8) | Scratching Ones (≈5 pts) gives ~17 pips → early joker/Pull + Cash in. Real exploit. |
+| A12 | FAIL (metric) | options p50 15 / 14 (≤12); kickers 0–4 ✓; jokers changing a decision p50 0 ✓; turns/pr 1.55–1.64, p90 3 ✓; 4p 4.7 turns/round ✓; re-joins 0.08 / 0.23 ✓ | Counts box × kicker variants; humans pick the box first. Downtime is fine. |
+| A13 | PASS | arch_small 55.9% / 32.8% | Weak hands are viable, in fact the most popular build (S2) |
+| A14 | PASS (hollow) | pick 24.7%; edges −0.1 / +0.8pp; `first` similar | Seat is worth ~0, so the pick is wasted dice (A3 ablation) |
+| A15 | FAIL | out of band / win >65%: deep_pockets +80.5, even_steven +52.5, odd_job +48.5, pocket_money +49.1, couples +49.9; tinker/small_fry/ladder in Δ band but 66–68% win. Tier means common 19.7 < uncommon 35.3 > rare 9.4 | Criterion is self-contradictory: with sd ≈ 42, Δ +22 ≈ 65% win, so Δ +40 can never pass. |
+| A16 | FAIL | 4p dead: second_wind 1%, wild_ones 0%; must-buy (>85%): deep_pockets, even_steven, odd_job, pocket_money, couples, straight_shooter | |
+| A17 | FAIL | deep_pockets end-holder +24.3pp | |
+| A18 | FAIL | 2p small 46%, kinds 7% (entropy .857); 4p kinds 9% (entropy .905) | Small is overtuned (S2) |
+| A19 | FAIL | kinds wins 63% / 39% | Partly a labelling artefact: archetype = tag with most joker *points*, so "kinds" mostly means "hit a big kind". |
+| A20 | FAIL (upward) | arch_kinds 64.4 / 39.2, straights 59.9 / 34.9, upper 64.2 / 37.7 | Bot quality: committing beats the drafter's adaptive play. Viability met. |
+| A21 | PASS 4p / n.a. 2p | 4p 2.68 distinct, all-same 0.1%; 2p all-same 17.6% | 2p ≤2% is unreachable; random pairing gives 32%, so 17.6% shows players diverge |
+| A22 | PASS | cosine .766 / .778 vs off .891 / .875 | |
+| A23 | PASS | combo 80.3% / 58.4%, edge +10.2 / +3.8pp | |
+| A24 | FAIL (narrow) | shop pick 20.3 / 14.6% (4p <15); jokers/pg 3.92 / 3.13 ✓; P(win \| most jokers r7) 68.9% (≤65) / 41.7% (≤40) | Follows A15 overtuning |
+| A25 | FAIL | 26 g/s/core | Full plan ran in 28 min on 8 workers; the target is irrelevant |
+| A26 | PASS | snipe 6.3 / 15.9%; first-buyer edge +4.3 / +2.7pp | |
+| A27 | PASS | 4p empty-handed 3.5%; rows short 0 | |
+| A28 | **FAIL** | no config passes all required rows at both n (best 6/10: purchase1). Most rows: shared 17/30 = cards 17/30 | Required-row failures (A18, A19, A21-2p) are joker balance and metric issues that are **the same in every mode**; mode choice rests on contest + rules weight (below) |
+| A29 | PASS | 1.55 / 1.64 stacks; ≥2 stacks 43 / 50% | Multi-placement is used |
+| A30 | PASS | 1.50 / 1.47 dice; single 70 / 72% | |
+| A31 | PASS | filler 2.2 / 3.2% | Cash in absorbs overflow |
+| A32 | FAIL | ≥2 good targets 63 / 71% (≥80) | Follows A3: 3 valuable spaces |
+
+**A28 scorecard verdict: default = spaces × cards.**
+| config | rows | snipe 2p / 4p | jokers/pg 2p / 4p | rules weight | verdict |
+|---|---|---|---|---|---|
+| spaces × **cards** | 17/30 | 8.4 / 21.0% | 4.07 / 3.19 | every card is an ordinary bump space; no shop exceptions | **viable, recommend default**: ties shared on rows, wins the fewer-rules tie-break, stronger contest, same mechanic as jokers_only |
+| spaces × shared | 17/30 | 6.3 / 15.9% | 3.92 / 3.13 | special shared space + buy order + row exhaustion rule | viable; weaker contest, more rules. Drop. |
+| spaces × bump | 16/30 | 14.7 / 32.3% | 3.72 / 2.87 | one buyer per round | viable but harsh (fewest jokers, most re-joins 0.53/round). Drop. |
+| spaces × purchase @1 / 1.5 / 2, pay=all | 11–13/30 | 0.8–1.9 / 3.6–6.5% | 1.8–4.0 | extra turn type | **not viable for contest.** Higher prices only add "none" builds (13–19%). Drop. |
+| spaces × shared, no extras | 14/30 | 6.8 / 16.1% | 4.12 / 3.25 | fewer spaces | worse: A1b 4p 27%, turn order 36% pick; extras earn their place (Cash in) |
+| jokers_only × cards | 14/30 | 7.9 / 17.9% | 3.94 / 3.28 | fewest spaces | **promising, not ready**: only config with fixed archetypes fair (A20 50–54% / 25–30%), but Pull-starved (A9b), A1b 4p 24%, turn order is the 4p dump (46%), score −22 |
+| jokers_only × purchase | 9/30 | 0.8 / 3.0% | 3.44 / 3.04 | | not viable (no contest) |
+
+**User goals**
+| goal | status | evidence |
+|---|---|---|
+| viable weak hands | **met, overshot** | arch_small 55.9 / 32.8%; small is the top build (46%) because Odd Job, Pocket Money and Couples are overtuned. † After the nerfs below, arch_small is still 53.6% |
+| variety | **close, fixable** | entropy .86 / .91. † With 4 joker nerfs: 2p shares small 32 / upper 32 / straights 20 / kinds 11 / none 5 (entropy .95), all in band. Kinds is still the thin build (11–12%) |
+| asymmetry | **met** | 4p 2.68 builds per table, cosine −0.12 vs no jokers, 2p players diverge (17.6% same vs 32% by chance) |
+| contest | **met at 4p, thin at 2p** | bumped 13.8%, snipe 21% (cards 4p); 2p snipe 8%. Turn order choice is fake (seat worth ~0) |
+| no runaway / kingmaking | met | A7 below baseline; denial buys 0.03–0.05 per player-game |
+| downtime / AP | met | ≤3 turns per player-round p90; jokers rarely change a scoring decision |
+
+**Surprises**
+- S1 **Pull is the master stat.** Deep Pockets gift +80.5 (Pull +1 from round 1); free Pull mirror 434 vs 355; rush wins 56–60% at every cost 8–16 and 36% at 4p. The drafter just doesn't buy it (0.34 Pull/game). Fixing the bot will likely make "rush Pull" everyone's opener, which is the funnelling the user wants to avoid.
+- S2 **Flat +5 parity jokers fire on almost every box**: kicker choice lets you commit only even (or odd) dice, so Even Steven / Odd Job hit ~10 boxes. Couples' 2 Pair boxes average 24 each with 3 spare Action dice.
+- S3 **Scratch flipped from trap (001) to exploit.** Multi-placement, Cash in and early jokers turn a cheap scratch into a strong economy turn.
+- S4 **Variant dice are near-neutral.** Barring add/remove costs <1pp, die probes 44–55%, die synergies ~5% with no edge. Pool-building is busywork at present, which matters for the manufacturing question.
+- S5 **Turn order has negative value** (barring it +3.8 / +5.3pp); seat edges ≤2pp under multi-placement.
+- S6 Rares are dead at 13: Second Wind +12.4, Wild Ones +6.4 measured vs priors +30 / +25. An extra roll is worth ≈ 1 pt/round.
+- S7 Six-dice boxes stay Pull-starved (6oak scored 0.01/game, Twin Triples / Huge 0.10), as C5 feared.
+
+**Designer spot-checks †** (gift Δ = gift_j vs builder, 2p)
+| change | measured |
+|---|---|
+| Even Steven +5 → +2 | Δ +16.5, win 61% |
+| Odd Job +5 → +2 | Δ +19.2, win 63% |
+| Couples 2 → 1 Pair box | Δ +26.0, win 67.5% |
+| Pocket Money ×½ (≈ +1 per 2 Action dice) | Δ +23.3, win 65% |
+| Deep Pockets counting under pull_max | Δ +79.3 (no change; the +1 Pull is the problem) |
+| scratch keeps ≤2 Action dice | scratcher 23.5% (2p), 3.6% (4p) |
+| all 4 nerfs, drafter mirror | score 335 / 324; arch_kinds 63.9%, arch_upper 62.7% (bot quality, unchanged) |
+
+**Provisional rulings**
+| # | ruling | verdict |
+|---|---|---|
+| 1 | Bumped owner acts next, even after passing | accept (immediate answer; re-joins ≤0.53/round) |
+| 2 | ≤4 joker-sheet boxes; Long Run's 2nd LS uses a row | accept (score-pad size) |
+| 3 | Six / Seven of a Kind = 6+ / 7+ alike, commit all matching | accept (same as Yahtzee) |
+| 4 | Wild 1s count 1 in sums; kicker boxes use the fewest wilds | accept (README already says 1s score as 1) |
+| 5 | Cards mode: at the hold limit, discard a joker or decline (card stays) | accept |
+| 6 | Long Arms under pull_max; Deep Pockets may exceed it | accept for 0.2.0; moot if Deep Pockets is redesigned (003 change 2) |
+| 7 | Row refill, then rotate oldest if no buy | accept |
+| other | Chance = 1 chosen die + highest kickers; chips bounded by printed min/max (Topsy mirrors); Tinker chip at Roll start; Ladder replaces the bonus; shared bid not spent; Keep pre-rolled die | accept all; write into README in 003. Keep ruling moot if Keep is cut |
+
+**Viable:** spaces × cards (default) · jokers_only × cards (with fixes) · multi-placement (A29–A31) · Cash in as a floor · joker shop as the variety/asymmetry engine (A21–A23) · weak-hand builds.
+**Not viable:** purchase mode (no contest at any price) · shared / bump as separate modes (no gain over cards) · Keep (1%) · Turn order as-is (negative value) · the free-Pull Deep Pockets · rares at 13 · uncapped scratch.
+**Unclear:** whether variant dice earn their cost (S4) · what Pull should cost once the bot values it (S1).
+
+**Recommendation: iterate → 003** (rules 0.3.0, minor). Q = user decision, see QUESTIONS.
+1. **Shop mode** (Q1): default spaces × cards; delete shared / bump / purchase from `options`. Keep jokers_only × cards as the one variant (Q2).
+2. **Joker retune** (tested † where marked): Even Steven / Odd Job +2 † · Couples 1 Pair box † · Pocket Money +1 per 2 Action dice † · Straight Shooter → uncommon 9 · Second Wind → uncommon 9 · Wild Ones → common 5 · Big Family adds +10 to Yahtzee (kinds buff) · **Deep Pockets** → common 5: "your Pull upgrades cost 4 less; Pull max +1" (combo hook, no free die; needs a new primitive). Rare tier is then only Long Arms.
+3. **Scratch** (Q3): when you scratch, keep at most 2 Action dice (your choice); the rest go to Staging. Key `scratch.action_max: 2`.
+4. **Turn order + Cash in merge** (Q4): one shared space: score ⌊bid/2⌋ and pick your seat in bid order. Removes a space and gives Turn order value. Also on the jokers_only board (gives it the missing points sink).
+5. **Third space** (Q5): cut Keep and add **Scout** (exclusive, bump): after the shop resolves, look at the top 3 of the deck, discard any row cards, refill from those first. It shapes next round's row (combo hunting + denial). Of the other "For 003" ideas, Reroll token ≈ 1 pt (S6) and Swap is pool-shaping ≈ 0pp (S4): too weak.
+6. **Variant dice** (Q6): add a `dice: none` baseline (plain d6 only; Add / Remove die off) and cut the variants if A18 / A21 / A22 hold within 0.02. Otherwise keep 2 types as pre-made dice.
+7. **Pull**: the drafter values Pull from the gift / rush data (≈ +6 pts per remaining round); then sweep `pull_cost` {12, 14, 16, escalate 12/16}. Pass = corrected drafter vs rush 45–55%, pick 5–20%, and Pull not in >60% of round-1–3 buys (anti-funnel). jokers_only: Long Arms becomes a no-slot card, 2 copies (A9b).
+8. **Sim and metric fixes**: drafter locks its archetype after its 2nd joker (A20) · A15 = Δ band per tier, no win cap: common +5..+20, uncommon +12..+28, rare +20..+35 · A18 / A19 label archetypes by joker value held at r7 (intent), not by joker points · A21 2p: all-same ≤ 0.75 × chance rate · A12 counts boxes only · A3 passes on ablation (3–20pp; negative = fail) · A25 → full plan ≤45 min on 8 workers · scorecard shrinks to spaces × cards vs jokers_only × cards (+ `dice: none`).
 
 ## Build notes
