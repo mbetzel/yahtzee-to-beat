@@ -1,5 +1,5 @@
 # 002 — Dieabolical: joker shop + 001 fixes
-Status: sim-review | Rules: 0.1.0 → 0.2.0 | Date: 2026-12-04
+Status: iterated | Rules: 0.1.0 → 0.2.0 | Date: 2026-12-04
 
 ## Goal
 Apply the 001 sim-review fixes. Replace static combo upgrades with a Balatro-style joker shop, so weak-hand builds are viable and players spread across different strategies instead of converging on one.
@@ -223,6 +223,7 @@ Total ≈ 400k games (the A28 scorecard is ~200k).
 
 - 2026-12-04 user: **plan approved.** Q1: Forge removed (no stickering in play); keep 2 slots at 3–4p + **Keep** + **Cash in** ("a good fall back"); sim still compares `extra_spaces=none`; a third space to be designed in 003. Q2: turn order space = **pick your seat**, highest bid first (`turn_order_effect=choose` default; act-first still swept). Variant d6 stay as drafted for this sim.
 
+- 2026-12-05 user, sim review → **iterate to 003**: "Write the implementation plan for 003. We'll revise and finalize in another chat." Q1–Q6 still open; carried into 003.
 **For 003**
 - Third space ideas (no stickers): **Scout**: discard the shop row and reveal fresh cards, then buy nothing (helps combo hunting) · **Reroll token**: gain a one-use token for an extra roll next round · **Swap**: trade one of your Staging dice for a supply die of another type (pool shaping without add/remove).
 - Component risk: variant d6 as blank + stickers conflicts with the user's dislike of stickering. Options: pre-made custom dice (cost), coloured standard d6 with a face-mapping card, or fewer variant types.
