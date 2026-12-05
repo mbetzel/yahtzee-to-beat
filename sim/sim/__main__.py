@@ -1,9 +1,22 @@
-"""Monte Carlo runner: `uv run python -m sim -n 10000 --bots random,random --seed 1`."""
+"""Monte Carlo runner.
+
+Single config:  uv run python -m sim -n 10000 --bots builder,greedy --seed 1 [--opt k=v ...]
+Plan:           uv run python -m sim --plan 001 [--scale 0.1] [--workers 8]
+"""
+
+from __future__ import annotations
 
 import argparse
+import csv
+import multiprocessing as mp
+import pickle
+import time
+from pathlib import Path
 
 from engine import RULES_VERSION
 from engine.bots import BOTS
+
+CHUNK = 40
 
 
 def parse(argv: list[str] | None = None) -> argparse.Namespace:
@@ -12,6 +25,13 @@ def parse(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--bots", default="random,random", help="comma list, one per seat")
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--out", default="sim/out", help="raw output dir (git-ignored)")
+    p.add_argument("--plan", help="run a plan's sim sweep, e.g. 001")
+    p.add_argument("--scale", type=float, default=1.0, help="games multiplier for --plan")
+    p.add_argument("--workers", type=int, default=mp.cpu_count())
+    p.add_argument("--opt", action="append", default=[], help="rules option k=v (repeatable)")
+    p.add_argument(
+        "--report-only", action="store_true", help="re-render report from saved aggregates"
+    )
     a = p.parse_args(argv)
     a.bots = a.bots.split(",")
     unknown = set(a.bots) - BOTS.keys()
@@ -20,9 +40,114 @@ def parse(argv: list[str] | None = None) -> argparse.Namespace:
     return a
 
 
+def _opts(items: list[str]) -> dict:
+    out: dict = {}
+    for it in items:
+        k, v = it.split("=", 1)
+        try:
+            v = float(v) if "." in v else int(v)
+        except ValueError:
+            pass
+        out[k] = v
+    return out
+
+
+def run_configs(cfgs: list, seed: int, workers: int, outdir: Path | None) -> dict:
+    from sim.runner import Agg, run_chunk
+
+    tasks = []
+    for ci, c in enumerate(cfgs):
+        seed0 = seed + ci * 1_000_003
+        for g0 in range(0, c["games"], CHUNK):
+            tasks.append(
+                (c["id"], c["n"], c["bots"], c["opts"], g0, min(c["games"], g0 + CHUNK), seed0)
+            )
+    tasks.sort(key=lambda t: -t[1])  # 4p first for load balance
+    res = {c["id"]: (c, Agg()) for c in cfgs}
+    w = None
+    if outdir:
+        outdir.mkdir(parents=True, exist_ok=True)
+        fh = open(outdir / "games.csv", "w", newline="")  # noqa: SIM115
+        w = csv.writer(fh)
+        w.writerow(["config", "game", "seed", "bots_by_seat", "scores..."])
+    t0 = time.time()
+    done = 0
+    with mp.Pool(workers) as pool:
+        for cid, agg, rows in pool.imap_unordered(run_chunk, tasks, chunksize=1):
+            res[cid][1].merge(agg)
+            if w:
+                w.writerows(rows)
+            done += 1
+            if done % 200 == 0:
+                print(f"  {done}/{len(tasks)} chunks, {time.time() - t0:.0f}s", flush=True)
+    if outdir:
+        fh.close()
+    return res
+
+
 def main(argv: list[str] | None = None) -> None:
     a = parse(argv)
-    print(f"rules v{RULES_VERSION}: no game implemented yet ({a.games} games, bots={a.bots})")
+    out = Path(a.out)
+    if a.plan:
+        from sim.plan import plan_001
+        from sim.report import R, render
+
+        plans = {"001": plan_001}
+        if a.plan not in plans:
+            raise SystemExit(f"unknown plan {a.plan}")
+        od = out / a.plan
+        t0 = time.time()
+        if a.report_only:
+            res = pickle.loads((od / "aggs.pkl").read_bytes())
+            runtime = res.pop("__runtime__")[0]
+        else:
+            cfgs = plans[a.plan](a.scale)
+            total = sum(c["games"] for c in cfgs)
+            print(
+                f"rules v{RULES_VERSION}: {len(cfgs)} configs, {total} games, {a.workers} workers",
+                flush=True,
+            )
+            res = run_configs(cfgs, a.seed, a.workers, od)
+            runtime = time.time() - t0
+            od.mkdir(parents=True, exist_ok=True)
+            (od / "aggs.pkl").write_bytes(pickle.dumps({**res, "__runtime__": (runtime, None)}))
+        total = sum(c["games"] for c, _ in res.values())
+        meta = {
+            "plan": a.plan,
+            "rules": RULES_VERSION,
+            "table": [
+                ("rules version", RULES_VERSION),
+                (
+                    "seed",
+                    f"{a.seed} (config offset 1000003 x index; game seed = offset + game index)",
+                ),
+                ("games scale vs plan", a.scale),
+                ("configs / games", f"{len(res)} / {total}"),
+                (
+                    "seat assignment",
+                    "bot list rotated by game index (seats swapped); turn order random at start",
+                ),
+                ("heavy stats", "option counts and max-box check on every 4th game"),
+                ("runtime", f"{runtime:.0f}s on {a.workers} workers"),
+            ],
+        }
+        md = render(R(res, meta))
+        rp = Path("sim/reports") / f"{a.plan}.md"
+        rp.parent.mkdir(parents=True, exist_ok=True)
+        rp.write_text(md)
+        print(f"wrote {rp} ({runtime:.0f}s)")
+        return
+    from sim.runner import Agg, run_chunk
+
+    cfg = {"id": "adhoc", "n": len(a.bots), "bots": a.bots, "opts": _opts(a.opt), "games": a.games}
+    _, agg, _ = run_chunk(("adhoc", cfg["n"], cfg["bots"], cfg["opts"], 0, a.games, a.seed))
+    print(f"rules v{RULES_VERSION}: {a.games} games, bots={a.bots}")
+    for b in dict.fromkeys(a.bots):
+        print(
+            f"  {b}: score {agg.mean(f'score|{b}'):.1f} ±{agg.ci(f'score|{b}'):.1f} "
+            f"(sd {agg.sd(f'score|{b}'):.1f}), win {agg.mean(f'win|{b}'):.3f}"
+        )
+    _ = Agg
 
 
 if __name__ == "__main__":

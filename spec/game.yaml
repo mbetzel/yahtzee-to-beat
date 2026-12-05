@@ -1,5 +1,110 @@
 # All rules data. Single source for engine, pnp, tts, web. Version must match README header.
-version: 0.0.0
-name: Yahtzee to Beat
+version: 0.1.0
+name: Dieabolical
 players: {min: 1, max: 4}
-components: {}
+rounds: 13
+rolls_per_turn: 3            # Yahtzee-style: 1 roll + up to 2 rerolls, hold any dice
+
+setup:
+  current: {d6: 5}
+  next: {d6: 5}
+  pull: 5
+  chips: 0
+  turn_order: random         # then set each round by the turn_order space
+
+limits:
+  pull_max: 7                # sweep: options.pull_max
+  pool_min: 5                # remove_die cannot take you below this many dice
+  chips_max: 3
+  commit_max_sum: 5          # max dice committed to a sum category (pattern + kickers)
+
+# Die types. faces = printed values. Chips move a value within [min(faces), max(faces)].
+# set: core = in the rules; probe = only when options.die_set == d6+poly.
+dice:
+  d6:     {faces: [1, 2, 3, 4, 5, 6],                  set: core}
+  d6hi:   {faces: [3, 3, 4, 5, 6, 6],                  set: core}   # bid / Chance / high upper
+  d6mid:  {faces: [2, 3, 3, 4, 4, 5],                  set: core}   # straights core, kinds
+  d6even: {faces: [2, 2, 4, 4, 6, 6],                  set: core}   # kinds, no straights
+  d6odd:  {faces: [1, 1, 3, 3, 5, 5],                  set: core}   # kinds, low upper
+  d8:     {faces: [1, 2, 3, 4, 5, 6, 7, 8],            set: probe}
+  d12:    {faces: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], set: probe}
+  # d20 dropped (user 2026-12-03): bid inflation, dead in upper, component cost.
+
+# commit: which rolled dice are "used" (-> Staging); every other rolled die -> Action.
+#   matching = every die showing `face` (upper)   pattern = exactly the pattern dice
+#   kickers  = pattern + any other dice you choose, total <= limits.commit_max_sum
+# score: count_x_face | sum (of committed dice) | int (fixed)
+# boxes: boxes on the sheet at start (0 = must be unlocked by upgrade_combo extra box)
+# extra_max: max extra boxes bought. per_die / mult_step: level growth (see combo_upgrade).
+# Weak categories: low base, cheap repeats, fast growth. Strong: high base, slow growth.
+categories:
+  ones:           {section: upper, face: 1, commit: matching, score: count_x_face, boxes: 1, extra_max: 3, per_die: 2, mult_step: 0.5}
+  twos:           {section: upper, face: 2, commit: matching, score: count_x_face, boxes: 1, extra_max: 3, per_die: 2, mult_step: 0.5}
+  threes:         {section: upper, face: 3, commit: matching, score: count_x_face, boxes: 1, extra_max: 3, per_die: 2, mult_step: 0.5}
+  fours:          {section: upper, face: 4, commit: matching, score: count_x_face, boxes: 1, extra_max: 3, per_die: 2, mult_step: 0.5}
+  fives:          {section: upper, face: 5, commit: matching, score: count_x_face, boxes: 1, extra_max: 3, per_die: 2, mult_step: 0.5}
+  sixes:          {section: upper, face: 6, commit: matching, score: count_x_face, boxes: 1, extra_max: 3, per_die: 2, mult_step: 0.5}
+  pair:           {section: lower, pattern: {kind: [2]},    commit: pattern, score: sum, boxes: 0, extra_max: 4, per_die: 3, mult_step: 0.5}
+  two_pair:       {section: lower, pattern: {kind: [2, 2]}, commit: pattern, score: sum, boxes: 0, extra_max: 3, per_die: 2, mult_step: 0.5}
+  three_kind:     {section: lower, pattern: {kind: [3]},    commit: kickers, score: sum, boxes: 1, extra_max: 2, per_die: 1, mult_step: 0.25}
+  four_kind:      {section: lower, pattern: {kind: [4]},    commit: kickers, score: sum, boxes: 1, extra_max: 2, per_die: 1, mult_step: 0.25}
+  full_house:     {section: lower, pattern: {kind: [3, 2]}, commit: pattern, score: 25, boxes: 1, extra_max: 1, per_die: 1, mult_step: 0.2}
+  small_straight: {section: lower, pattern: {run: 4},       commit: pattern, score: 30, boxes: 1, extra_max: 1, per_die: 1, mult_step: 0.2}
+  large_straight: {section: lower, pattern: {run: 5},       commit: pattern, score: 40, boxes: 1, extra_max: 1, per_die: 1, mult_step: 0.2}
+  yahtzee:        {section: lower, pattern: {kind: [5]},    commit: pattern, score: 50, boxes: 1, extra_max: 1, per_die: 1, mult_step: 0.2}  # 5+ alike; all matching committed
+  chance:         {section: lower, pattern: {any: 1},       commit: kickers, score: sum, boxes: 1, extra_max: 3, per_die: 1, mult_step: 0.5}
+upper_bonus: {threshold: 63, points: 35}   # upper total incl. level bonuses + extra upper boxes
+scratch: {score: 0, commit: none}          # score 0 in any open box; all rolled dice -> Action
+
+# Level growth, options.level_mode:
+#   per_die (default): box = base + level * per_die * committed_dice   (Balatro "chips")
+#   mult:              box = round(base * (1 + level * mult_step))      (Balatro "mult")
+#   flat:              box = base + level * flat_bonus  (only if base > 0)
+# options.level_scale multiplies per_die / mult_step / flat_bonus.
+combo_upgrade:
+  choice: [level, extra_box]   # one upgrade = +1 level OR +1 box of a category (unlocks pair/two_pair)
+  flat_bonus: 10
+
+# Central board. turn_order is always shareable; others follow options.placement.
+# min_bid applies when options.space_costs == base; upgrade_pull cost follows options.pull_cost.
+spaces:
+  turn_order:    {effect: set_turn_order, min_bid: 0}   # next round: occupants act first, bid high->low (ties: current order), then others in current order
+  add_die:       {effect: gain_die, to: next, min_bid: 0, tiers: {d6: 0, d6hi: 0, d6mid: 0, d6even: 0, d6odd: 0, d8: 6, d12: 10}}
+  face_chip:     {effect: gain_chip, min_bid: 0}
+  remove_die:    {effect: remove_own_die, min_bid: 0}
+  upgrade_combo: {effect: level_or_extra_box, min_bid: 6}
+  upgrade_pull:  {effect: pull_plus_1}
+
+# options.pull_cost levels. min bid needed to take Pull 6, 7, 8; sacrifice = also lose 1 placed die permanently.
+pull_cost:
+  escalate:  {min_bid: [12, 16, 20]}                 # default: "pretty expensive"
+  none:      {min_bid: [0, 0, 0]}
+  flat12:    {min_bid: [12, 12, 12]}
+  flat16:    {min_bid: [16, 16, 16]}
+  sacrifice: {min_bid: [10, 14, 18], lose_die: 1}
+
+placement:
+  dice_per_player: all_on_one_space   # all of your Action dice go on one space; bid = pip sum
+  join: strictly_higher               # share/bump: occupied space needs bid > highest bid there
+  may_pass: true
+
+# Rules options. First value = rules default; remaining values are sim sweep only.
+options:
+  placement:    [share, bump, exclusive] # share: all occupants get effect | bump: outbid players re-place or pass | exclusive: one player per space (turn_order still shared)
+  order:        [space, rotate]          # space: turn_order space sets order | rotate: no turn_order space, pass first player left
+  pull_draw:    [choose, random]         # choose from Current openly | blind draw
+  pull_cost:    [escalate, none, flat12, flat16, sacrifice]
+  pull_max:     [7, 6, 8]
+  space_costs:  [none, base]             # base: enforce min_bid on other spaces + add_die tiers
+  die_set:      [d6, d6+poly]            # d6: core variants only | d6+poly: also d8, d12 (probe)
+  level_mode:   [per_die, mult, flat]
+  level_scale:  [1.0, 0.5, 1.5]
+  action_phase: ["on", "off"]            # off = baseline (no Action board), for snowball comparison
+
+# Supply sizes are placeholders until sim reports p95 usage (plan 001 A10).
+components:
+  d6_per_player: 10
+  supply: {d6: 8, d6hi: 6, d6mid: 6, d6even: 6, d6odd: 6, chips: 12}   # variants = blank d6 + stickers
+  boards: {central: 1, player: 4}
+  score_pad: 1
+engine:
