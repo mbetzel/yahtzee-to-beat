@@ -1,11 +1,15 @@
-"""Dieabolical rules (see README + spec/game.yaml). Pure: all randomness via the passed rng.
+"""Dieabolical rules v0.2.0 (see README + spec/game.yaml). Pure: all randomness via the passed rng.
 
-Phases: pull -> hold -> score (per player, in order) -> place (queue) -> resolve (queue)
--> next round.
+Round: per player (turn order) pull -> hold -> score; then Action phase (rotation of placement
+turns), Return, resolve tasks (choices), shop refill/refresh, next round.
 Actions are hashable tuples:
-  ("pull", types)  ("hold", idxs)  ("chip", i, delta)  ("score", cat, commit_values)
-  ("scratch", cat)  ("place", space)  ("pass",)  ("gain", dtype)  ("level", cat)  ("box", cat)
-  ("drop", dtype)
+  draft:   ("keep", joker)
+  pull:    ("pull", types)
+  hold:    ("hold", idxs)  ("flip", i)
+  score:   ("score", cat, commit_values)  ("scratch", cat)  ("chip", i, delta)  ("flip", i)
+  place:   ("place", key, idxs)  ("buy", card, idxs, discard)  ("pass",)
+  resolve: ("keepdie", i) ("gain", dtype) ("drop", dtype) ("buy", card, discard) ("take", discard)
+           ("seat", pos) ("skip",)
 """
 
 from __future__ import annotations
@@ -14,7 +18,7 @@ import itertools
 import random
 from collections import Counter
 from dataclasses import dataclass, replace
-from functools import lru_cache
+from functools import cache, lru_cache
 
 from engine.spec import SPEC
 
@@ -22,25 +26,37 @@ CAT = SPEC["categories"]
 CATS = tuple(CAT)
 CIDX = {c: i for i, c in enumerate(CATS)}
 SP = SPEC["spaces"]
-SPACES = tuple(SP)
 DICE = SPEC["dice"]
+DTYPES = tuple(DICE)
 UPPER = tuple(c for c in CATS if CAT[c]["section"] == "upper")
 ROUNDS = SPEC["rounds"]
+LIM = SPEC["limits"]
+SHOP = SPEC["shop"]
+JO = SPEC["jokers_only"]
+CONS = JO["consumables"]
+JOKERS = {**SPEC["jokers"], **JO["extra_jokers"]}
+BASE_BOXES = tuple(CAT[c]["boxes"] if isinstance(CAT[c]["boxes"], int) else 0 for c in CATS)
 OPT_DEFAULT = {k: v[0] for k, v in SPEC["options"].items()}
+SUPPLY0 = tuple(SPEC["components"]["supply"].get(t, 0) for t in DTYPES)
+TASK_PRIO = {"keep": 0, "gain": 1, "drop": 1, "buy": 2, "take": 2, "seat": 3}
 
 
 @dataclass(frozen=True)
 class Config:
     n: int
-    placement: str
-    order: str
-    pull_draw: str
+    board: str
     pull_cost: str
-    pull_max: int
-    space_costs: str
-    die_set: str
-    level_mode: str
-    level_scale: float
+    shop_mode: str
+    extra_spaces: str
+    space_slots: str
+    turn_order_effect: str
+    jokers_only_row: str
+    purchase_pay: str
+    shop_refill: str
+    jokers_max: object
+    start_joker: str
+    price_scale: float
+    jokers: str
     action_phase: str
 
 
@@ -52,7 +68,27 @@ def make_config(n: int, **ov) -> Config:
         if k not in o or v not in SPEC["options"][k]:
             raise ValueError(f"bad option {k}={v}")
         o[k] = v
+    if o["board"] == "jokers_only" and o["shop_mode"] in ("shared", "bump"):
+        o["shop_mode"] = "cards"
     return Config(n=n, **o)
+
+
+def jokers_limit(cfg: Config) -> int:
+    return SHOP["jokers_max"][cfg.n] if cfg.jokers_max == "default" else int(cfg.jokers_max)
+
+
+def row_size(cfg: Config) -> int:
+    if cfg.board == "jokers_only":
+        return (
+            cfg.n
+            + {"players_plus_1": 1, "players_plus_2": 2, "players_plus_3": 3}[cfg.jokers_only_row]
+        )
+    return SHOP["row"]
+
+
+def card_cost(cfg: Config, cid: str) -> int:
+    base = JOKERS[cid]["cost"] if cid in JOKERS else CONS[cid]["cost"]
+    return int(base * cfg.price_scale + 0.5)
 
 
 @dataclass(frozen=True)
@@ -61,18 +97,23 @@ class Player:
     nxt: tuple = ()
     pull: int = 0
     chips: int = 0
-    levels: tuple = ()
-    boxes: tuple = ()
+    jokers: tuple = ()
     filled: tuple = ()
     upper: int = 0
     lower: int = 0
+    bonus: int = 0
     pulled: tuple = ()
     need: int = 0
-    hand: tuple = ()  # ((dtype, value), ...)
+    hand: tuple = ()  # rolled dice ((dtype, value), ...) during Roll
     rolls_left: int = 0
-    action: tuple = ()  # ((dtype, value), ...)
-    bid: int = 0
-    placed: str = ""
+    flips_left: int = 0
+    action: tuple = ()  # Action dice still in hand
+    passed: bool = False
+    bought: bool = False
+    kept: tuple = ()
+    spent: tuple = ()
+    drops: int = 0
+    dealt: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -80,50 +121,145 @@ class State:
     cfg: Config
     players: tuple
     round: int
-    phase: str  # pull hold score place resolve over
+    phase: str  # draft pull hold score place resolve over
     order: tuple
     pos: int
     queue: tuple
-    board: dict
-    next_order: tuple
-    chain: int
+    board: dict  # key -> tuple of (seat, dice)
+    tasks: tuple
+    deck: tuple
+    discard: tuple
+    row: tuple
+    supply: tuple
+    picks: tuple  # ((seat, pos), ...) turn-order choices this round
+    occ: tuple  # turn-order occupants this round, bid desc
+    bought: bool
     log: tuple
 
 
-# ---------------------------------------------------------------- helpers
-def _types(counts: dict) -> tuple:
-    return tuple(sorted(t for t, n in counts.items() for _ in range(n)))
+# ---------------------------------------------------------------- joker effects
+@dataclass(frozen=True)
+class Fx:
+    rolls: int = 0
+    wild: bool = False
+    flip: int = 0
+    chips_round: int = 0
+    chips_cap: int = 0
+    pull_under: int = 0
+    pull_over: int = 0
+    mult: tuple = ()  # (jid, cats, x)
+    parity: tuple = ()  # (jid, parity, pts)
+    pocket: tuple = ()  # (jid, pts)
+    kin: tuple = ()  # (jid, cats, pts)
+    add: tuple = ()  # (jid, cats, pts)
+    boxes: tuple = ()  # (jid, cat, n)
+    bx: dict | None = None  # cat -> extra boxes
+    ladder: tuple | None = None  # (jid, threshold, points)
 
 
-def pool_size(p: Player) -> int:
-    return len(p.current) + len(p.nxt) + len(p.action)
+@cache
+def fx(jokers: tuple) -> Fx:
+    d: dict = {
+        "rolls": 0,
+        "wild": False,
+        "flip": 0,
+        "chips_round": 0,
+        "chips_cap": 0,
+        "pull_under": 0,
+        "pull_over": 0,
+        "mult": [],
+        "parity": [],
+        "pocket": [],
+        "kin": [],
+        "add": [],
+        "boxes": [],
+        "ladder": None,
+    }
+    for jid in jokers:
+        e = JOKERS[jid]["effect"]
+        d["rolls"] += e.get("rolls", 0)
+        d["wild"] = d["wild"] or "wild" in e
+        d["flip"] += e.get("flip", 0)
+        d["chips_round"] += e.get("chips_per_round", 0)
+        d["chips_cap"] += e.get("chips_max", 0)
+        if "pull" in e:
+            d["pull_over" if "pull_max" in e else "pull_under"] += e["pull"]
+        if "mult" in e:
+            d["mult"].append((jid, tuple(e["mult"]["cats"]), e["mult"]["x"]))
+        if "add_if_all" in e:
+            d["parity"].append((jid, e["add_if_all"]["parity"], e["add_if_all"]["pts"]))
+        if "add_per_action_die" in e:
+            d["pocket"].append((jid, e["add_per_action_die"]))
+        if "add_per_pattern_die" in e:
+            k = e["add_per_pattern_die"]
+            d["kin"].append((jid, tuple(k["cats"]), k["pts"]))
+        if "add" in e:
+            d["add"].append((jid, tuple(e["add"]["cats"]), e["add"]["pts"]))
+        for cat, k in e.get("boxes", {}).items():
+            d["boxes"].append((jid, cat, k))
+        if "upper_bonus" in e:
+            ub = e["upper_bonus"]
+            d["ladder"] = (jid, ub["threshold"], ub["points"])
+    bx: dict = {}
+    for _, cat, k in d["boxes"]:
+        bx[cat] = bx.get(cat, 0) + k
+    d["bx"] = bx
+    return Fx(**{k: (tuple(v) if isinstance(v, list) else v) for k, v in d.items()})
+
+
+def pull_eff(p: Player) -> int:
+    f = fx(p.jokers)
+    return min(p.pull + f.pull_under, LIM["pull_max"]) + f.pull_over
+
+
+def chips_cap(p: Player) -> int:
+    return LIM["chips_max"] + fx(p.jokers).chips_cap
+
+
+def joker_rows_used(p: Player) -> int:
+    return sum(max(0, p.filled[i] - BASE_BOXES[i]) for i in range(len(CATS)))
+
+
+def allowed_boxes(p: Player, cat: str) -> int:
+    return BASE_BOXES[CIDX[cat]] + fx(p.jokers).bx.get(cat, 0)
 
 
 def open_boxes(p: Player, cat: str) -> int:
     i = CIDX[cat]
-    return p.boxes[i] - p.filled[i]
+    n = allowed_boxes(p, cat) - p.filled[i]
+    if (
+        n > 0
+        and p.filled[i] >= BASE_BOXES[i]
+        and joker_rows_used(p) >= SPEC["score_sheet"]["joker_rows"]
+    ):
+        return 0
+    return max(0, n)
+
+
+def ub_rule(p: Player) -> tuple:
+    ld = fx(p.jokers).ladder
+    if ld:
+        return ld[1], ld[2]
+    ub = SPEC["upper_bonus"]
+    return ub["threshold"], ub["points"]
 
 
 def total(p: Player) -> int:
-    ub = SPEC["upper_bonus"]
-    return p.upper + p.lower + (ub["points"] if p.upper >= ub["threshold"] else 0)
+    thr, pts = ub_rule(p)
+    return p.upper + p.lower + p.bonus + (pts if p.upper >= thr else 0)
 
 
-def box_points_f(cfg: Config, cat: str, level: int, base: float, n: float) -> float:
-    c = CAT[cat]
-    if cfg.level_mode == "per_die":
-        return base + level * c["per_die"] * cfg.level_scale * n
-    if cfg.level_mode == "mult":
-        return base * (1 + level * c["mult_step"] * cfg.level_scale)
-    return base + level * SPEC["combo_upgrade"]["flat_bonus"] * cfg.level_scale if base > 0 else 0
+def pool_size(p: Player) -> int:
+    return len(p.current) + len(p.nxt) + len(p.action) + len(p.kept) + len(p.spent)
 
 
-def box_points(cfg: Config, cat: str, level: int, base: int, n: int) -> int:
-    return int(box_points_f(cfg, cat, level, base, n) + 0.5)
+def opposite(dtype: str, v: int) -> int:
+    f = DICE[dtype]["faces"]  # opposite faces mirror about the midpoint: faces[i] <-> faces[5-i]
+    return min(f) + max(f) - v
 
 
+# ---------------------------------------------------------------- scoring
 def _submultisets(cnt: dict, lo: int, hi: int):
-    """Distinct sub-multisets (as sorted tuples) of cnt with size in [lo, hi]."""
     items = sorted(cnt.items())
 
     def rec(i, size):
@@ -139,69 +275,158 @@ def _submultisets(cnt: dict, lo: int, hi: int):
     yield from rec(0, 0)
 
 
-def score_options(cat: str, vals) -> dict:
-    """{commit_values (sorted tuple): base} for `cat` given rolled values. Do not mutate."""
-    return _score_options(cat, tuple(sorted(vals)))
+def score_options(cat: str, vals, wild: bool = False) -> dict:
+    """{commit_values (sorted tuple): base score} for `cat` given rolled values. Do not mutate."""
+    return _score_options(cat, tuple(sorted(vals)), wild)
 
 
-@lru_cache(maxsize=200_000)
-def _score_options(cat: str, vals: tuple) -> dict:
+def _groups(cnt: Counter, sizes: tuple, wild: bool):
+    """Commit lists for distinct-valued groups of `sizes` (1s wild if `wild`)."""
+    vals = [v for v in range(1, 7) if cnt[v]]
+    seen = set()
+    for assign in itertools.permutations(vals, len(sizes)):
+        if len(set(sizes)) == 1 and list(assign) != sorted(assign):
+            continue
+        commit: list = []
+        deficit = 0
+        ok = True
+        for v, k in zip(assign, sizes, strict=True):
+            nat = min(cnt[v], k)
+            if v == 1 and nat < k:
+                ok = False
+                break
+            deficit += k - nat
+            commit += [v] * nat
+        if not ok:
+            continue
+        pool = cnt[1] - (commit.count(1) if 1 in assign else 0) if wild else 0
+        if deficit > pool:
+            continue
+        commit += [1] * deficit
+        t = tuple(sorted(commit))
+        if t not in seen:
+            seen.add(t)
+            yield t
+
+
+@lru_cache(maxsize=300_000)
+def _score_options(cat: str, vals: tuple, wild: bool) -> dict:
     c = CAT[cat]
     cnt = Counter(vals)
     out: dict = {}
     pat = c.get("pattern")
     sc = c["score"]
-    maxsum = SPEC["limits"]["commit_max_sum"]
+    x = c.get("x", 1)
+    maxsum = LIM["commit_max_sum"]
 
-    def put(commit, base_sum):
+    def put(commit):
         commit = tuple(sorted(commit))
-        base = base_sum if sc in ("sum", "count_x_face") else sc
-        out[commit] = base
+        out[commit] = sum(commit) * x if sc in ("sum", "count_x_face") else sc
 
     if c["commit"] == "matching":
         f = c["face"]
         if cnt[f]:
-            put((f,) * cnt[f], f * cnt[f])
+            put((f,) * cnt[f])
         return out
     if "any" in pat:
-        for sub in _submultisets(cnt, pat["any"], maxsum):
-            put(sub, sum(sub))
+        for v in sorted(cnt):
+            rest = list(vals)
+            rest.remove(v)
+            rest.sort(reverse=True)
+            for k in range(0, min(len(rest), maxsum - 1) + 1):
+                put((v, *rest[:k]))
+        return out
+    if "count" in pat:
+        low = vals[: pat["count"]]
+        if len(low) == pat["count"] and sum(low) <= pat["max_sum"]:
+            put(low)
         return out
     if "run" in pat:
         L = pat["run"]
         for s in sorted(cnt):
             if all(cnt[s + k] for k in range(L)):
-                put(tuple(range(s, s + L)), sum(range(s, s + L)))
+                put(tuple(range(s, s + L)))
         return out
-    kind = pat["kind"]
-    if kind == [5]:  # 5+ alike, all matching committed
-        for v, k in cnt.items():
-            if k >= 5:
-                put((v,) * k, v * k)
-    elif kind == [2]:
-        for v, k in cnt.items():
-            if k >= 2:
-                put((v, v), 2 * v)
-    elif kind == [2, 2]:
-        pairs = sorted(v for v, k in cnt.items() if k >= 2)
-        for a, b in itertools.combinations(pairs, 2):
-            put((a, a, b, b), 2 * (a + b))
-    elif kind == [3, 2]:
-        for a, ka in cnt.items():
-            for b, kb in cnt.items():
-                if a != b and ka >= 3 and kb >= 2:
-                    put((a, a, a, b, b), 3 * a + 2 * b)
-    else:  # [3] / [4] + kickers
+    kind = tuple(pat["kind"])
+    if len(kind) == 1 and kind[0] >= 5:  # k+ alike, all matching committed
+        for v in cnt:
+            extra = cnt[1] if (wild and v != 1) else 0
+            if cnt[v] + extra >= kind[0]:
+                put((v,) * cnt[v] + (1,) * extra)
+        return out
+    if len(kind) == 1:
         k0 = kind[0]
-        for v, k in cnt.items():
-            if k < k0:
+        for v in cnt:
+            nat = min(cnt[v], k0)
+            deficit = k0 - nat
+            pool = cnt[1] - (nat if v == 1 else 0) if wild else 0
+            if deficit and (v == 1 or deficit > pool):
                 continue
-            rest = dict(cnt)
-            rest[v] -= k0
-            rest = {x: n for x, n in rest.items() if n}
-            for sub in _submultisets(rest, 0, maxsum - k0):
-                put((v,) * k0 + sub, v * k0 + sum(sub))
+            pattern = [v] * nat + [1] * deficit
+            if c["commit"] == "pattern":
+                put(pattern)
+                continue
+            rest = list(vals)
+            for d in pattern:
+                rest.remove(d)
+            rest.sort(reverse=True)
+            for k in range(0, min(len(rest), maxsum - k0) + 1):
+                put(pattern + rest[:k])
+        return out
+    for t in _groups(cnt, kind, wild):
+        put(t)
     return out
+
+
+def pattern_len(cat: str, commit: tuple) -> int:
+    kind = CAT[cat].get("pattern", {}).get("kind")
+    if not kind:
+        return 0
+    if len(kind) == 1 and kind[0] in (3, 4):
+        return kind[0]
+    return len(commit)
+
+
+def points(f: Fx, cat: str, commit: tuple, base: int, n_action: int, detail: bool = False):
+    """Box points after jokers. Order: base (incl. category x) -> mult -> add (only if base > 0)."""
+    pts = base
+    att: list = []
+    for jid, cats, x in f.mult:
+        if cat in cats:
+            new = pts * x
+            att.append((jid, new - pts))
+            pts = new
+    if base > 0:
+        for jid, par, add in f.parity:
+            r = 0 if par == "even" else 1
+            if commit and all(v % 2 == r for v in commit):
+                pts += add
+                att.append((jid, add))
+        for jid, add in f.pocket:
+            pts += add * n_action
+            if n_action:
+                att.append((jid, add * n_action))
+        for jid, cats, add in f.kin:
+            if cat in cats:
+                d = add * pattern_len(cat, commit)
+                pts += d
+                att.append((jid, d))
+        for jid, cats, add in f.add:
+            if cat in cats:
+                pts += add
+                att.append((jid, add))
+    return (pts, att) if detail else pts
+
+
+def action_points(s: State, a: tuple) -> int:
+    """Points a ("score", cat, commit) action would earn for the acting seat."""
+    if a[0] == "scratch":
+        return SPEC["scratch"]["score"]
+    p = s.players[current(s)]
+    f = fx(p.jokers)
+    cat, commit = a[1], a[2]
+    base = score_options(cat, [v for _, v in p.hand], f.wild)[commit]
+    return points(f, cat, commit, base, len(p.hand) - len(commit))
 
 
 def holds(hand: tuple):
@@ -211,107 +436,167 @@ def holds(hand: tuple):
         groups.setdefault(d, []).append(i)
     glist = list(groups.values())
     for ks in itertools.product(*[range(len(g) + 1) for g in glist]):
-        yield tuple(i for g, k in zip(glist, ks, strict=True) for i in g[:k])
+        yield tuple(sorted(i for g, k in zip(glist, ks, strict=True) for i in g[:k]))
 
 
 def canon_hold(hand: tuple, idxs) -> tuple:
-    """Map any index selection to its canonical representative."""
     want = Counter(hand[i] for i in idxs)
     out = []
     for i, d in enumerate(hand):
         if want[d] > 0:
             want[d] -= 1
             out.append(i)
-    return tuple(out)
+    return tuple(sorted(out))
 
 
 def _pull_options(cur: tuple, need: int):
-    cnt = Counter(cur)
-    for sub in _submultisets(cnt, need, need):
+    for sub in _submultisets(Counter(cur), need, need):
         yield ("pull", sub)
 
 
-def _min_bid(s: State, p: Player, sp: str) -> int:
-    if sp == "upgrade_pull":
-        lst = SPEC["pull_cost"][s.cfg.pull_cost]["min_bid"]
-        return lst[min(max(p.pull - SPEC["setup"]["pull"], 0), len(lst) - 1)]
-    if s.cfg.space_costs == "base":
-        return SP[sp].get("min_bid", 0)
-    return 0
+# ---------------------------------------------------------------- spaces / row
+def _name(key: str) -> str:
+    return "card" if key.startswith("card:") else key.split("#")[0]
 
 
-def _lose_die(s: State) -> int:
-    return SPEC["pull_cost"][s.cfg.pull_cost].get("lose_die", 0)
+def _unit(key: str) -> str:
+    return key if key.startswith("card:") else key.split("#")[0]
 
 
-def place_options(s: State, seat: int) -> list:
+def is_shared(cfg: Config, name: str) -> bool:
+    return name in ("turn_order", "cash_in") or (name == "shop" and cfg.shop_mode == "shared")
+
+
+@cache
+def static_keys(cfg: Config) -> tuple:
+    if cfg.board == "jokers_only":
+        names = list(JO["spaces"])
+    else:
+        names = [sp for sp in SP if SP[sp]["set"] == "base" or cfg.extra_spaces == "all"]
+    keys = []
+    for sp in names:
+        if sp == "shop" and (cfg.jokers == "off" or cfg.shop_mode not in ("shared", "bump")):
+            continue
+        n = 1 if cfg.space_slots == "single" else SP[sp].get("slots", {}).get(cfg.n, 1)
+        keys += [sp if i == 0 else f"{sp}#{i}" for i in range(n)]
+    return tuple(keys)
+
+
+def space_keys(s: State) -> tuple:
+    cfg = s.cfg
+    if cfg.jokers == "on" and cfg.shop_mode == "cards":
+        return static_keys(cfg) + tuple(f"card:{c}" for c in s.row)
+    return static_keys(cfg)
+
+
+def pull_min_bid(cfg: Config, p: Player) -> int:
+    return SPEC["pull_cost"][cfg.pull_cost]["min_bid"]
+
+
+def open_spaces(s: State, seat: int) -> list:
+    """[(key, min bid needed)] the seat may place on now (before checking its dice)."""
     p, cfg = s.players[seat], s.cfg
+    held = {_unit(k) for k, st in s.board.items() for x in st if x[0] == seat}
     out = []
-    for sp in SPACES:
-        if sp == "turn_order" and cfg.order != "space":
+    for key in space_keys(s):
+        if _unit(key) in held:
             continue
-        occ = s.board.get(sp, ())
-        if occ and sp != "turn_order":
-            if cfg.placement == "exclusive":
+        name = _name(key)
+        need = 0
+        if name == "shop":
+            if not s.row:
                 continue
-            if p.bid <= max(s.players[o].bid for o in occ):
+            need = min(card_cost(cfg, c) for c in s.row)
+        elif name == "card":
+            need = card_cost(cfg, key[5:])
+        elif name == "upgrade_pull":
+            if p.pull >= LIM["pull_max"]:
                 continue
-        if p.bid < _min_bid(s, p, sp):
+            need = pull_min_bid(cfg, p)
+        elif name == "remove_die" and pool_size(p) <= LIM["pool_min"]:
             continue
-        if sp == "upgrade_pull" and (
-            p.pull >= cfg.pull_max or (_lose_die(s) and pool_size(p) <= SPEC["limits"]["pool_min"])
-        ):
+        elif name == "add_die" and not any(s.supply):
             continue
-        if sp == "remove_die" and pool_size(p) <= SPEC["limits"]["pool_min"]:
-            continue
-        out.append(("place", sp))
-    out.append(("pass",))
+        st = s.board.get(key, ())
+        if st and not is_shared(cfg, name):
+            need = max(need, sum(v for _, v in st[0][1]) + 1)
+        out.append((key, need))
     return out
 
 
-def addable_dice(s: State, bid: int) -> list:
-    out = []
-    for t, d in DICE.items():
-        if d["set"] != "core" and s.cfg.die_set != "d6+poly":
-            continue
-        if s.cfg.space_costs == "base" and bid < SP["add_die"]["tiers"].get(t, 0):
-            continue
-        out.append(t)
-    return out
+def dice_bid(dice) -> int:
+    return sum(v for _, v in dice)
 
 
 # ---------------------------------------------------------------- contract
-def new_game(n_players: int, rng: random.Random, options: dict | None = None) -> State:
+def new_game(
+    n_players: int, rng: random.Random, options: dict | None = None, gifts: dict | None = None
+) -> State:
     cfg = make_config(n_players, **(options or {}))
     st = SPEC["setup"]
-    cur = _types(st["current"])
-    nxt = _types(st["next"])
-    ncat = len(CATS)
-    pl = Player(
-        current=cur,
-        nxt=nxt,
-        pull=st["pull"],
-        chips=st["chips"],
-        levels=(0,) * ncat,
-        boxes=tuple(CAT[c]["boxes"] for c in CATS),
-        filled=(0,) * ncat,
-    )
+    cur = tuple(sorted(t for t, k in st["current"].items() for _ in range(k)))
+    nxt = tuple(sorted(t for t, k in st["next"].items() for _ in range(k)))
+    pl = Player(current=cur, nxt=nxt, pull=st["pull"], chips=st["chips"], filled=(0,) * len(CATS))
     seats = list(range(n_players))
-    if cfg.order == "space":
-        rng.shuffle(seats)
-    else:
-        k = rng.randrange(n_players)
-        seats = seats[k:] + seats[:k]
-    s = State(cfg, (pl,) * n_players, 0, "pull", tuple(seats), 0, (), {}, tuple(seats), 0, ())
-    s = replace(s, log=(("round", 0, tuple(seats)),))
-    return _begin_player(s, rng)
+    rng.shuffle(seats)
+    on = cfg.jokers == "on"
+    deck = list(SPEC["jokers"]) if on else []
+    if on and cfg.board == "jokers_only":
+        deck += list(CONS) + list(JO["extra_jokers"])
+    players = [pl] * n_players
+    gifts = gifts or {}
+    for seat, jid in gifts.items():
+        deck.remove(jid)
+        players[seat] = replace(players[seat], jokers=(jid,))
+    rng.shuffle(deck)
+    s = State(
+        cfg,
+        tuple(players),
+        0,
+        "pull",
+        tuple(seats),
+        0,
+        (),
+        {},
+        (),
+        tuple(deck),
+        (),
+        (),
+        SUPPLY0,
+        (),
+        (),
+        False,
+        (("round", 0, tuple(seats)),),
+    )
+    if on and cfg.start_joker == "draft" and not gifts:
+        pool = [j for j in s.deck if j in SPEC["jokers"] and JOKERS[j]["tier"] != "rare"]
+        dealt = [
+            pool[i * SHOP["start_deal"] : (i + 1) * SHOP["start_deal"]] for i in range(n_players)
+        ]
+        taken = {j for d in dealt for j in d}
+        pls = list(s.players)
+        for i, seat in enumerate(seats):
+            pls[seat] = replace(pls[seat], dealt=tuple(dealt[i]))
+        s = replace(
+            s, players=tuple(pls), deck=tuple(j for j in s.deck if j not in taken), phase="draft"
+        )
+        return s
+    return _start_game(s, rng)
+
+
+def _start_game(s: State, rng) -> State:
+    s = _refill(s, rng)
+    s = _log(s, ("row", 0, s.row), ("held", 0, tuple(len(p.jokers) for p in s.players)))
+    return _begin_player(replace(s, pos=0, phase="pull"), rng)
 
 
 def current(s: State) -> int:
-    if s.phase in ("pull", "hold", "score"):
+    if s.phase in ("draft", "pull", "hold", "score"):
         return s.order[s.pos]
-    if s.phase in ("place", "resolve"):
+    if s.phase == "place":
         return s.queue[0]
+    if s.phase == "resolve":
+        return s.tasks[0][1]
     return -1
 
 
@@ -321,61 +606,6 @@ def is_over(s: State) -> bool:
 
 def scores(s: State) -> list:
     return [total(p) for p in s.players]
-
-
-def legal(s: State) -> list:
-    if s.phase == "over":
-        return []
-    seat = current(s)
-    p = s.players[seat]
-    if s.phase == "pull":
-        return list(_pull_options(p.current, p.need))
-    if s.phase == "hold":
-        return [("hold", h) for h in holds(p.hand)]
-    if s.phase == "score":
-        out: list = []
-        vals = [v for _, v in p.hand]
-        if p.chips > 0:
-            seen = set()
-            for i, d in enumerate(p.hand):
-                if d in seen:
-                    continue
-                seen.add(d)
-                fc = DICE[d[0]]["faces"]
-                for dl in (1, -1):
-                    if min(fc) <= d[1] + dl <= max(fc):
-                        out.append(("chip", i, dl))
-        for c in CATS:
-            if open_boxes(p, c) <= 0:
-                continue
-            out.append(("scratch", c))
-            for commit in score_options(c, vals):
-                out.append(("score", c, commit))
-        return out
-    if s.phase == "place":
-        return place_options(s, seat)
-    sp = p.placed
-    if sp == "add_die":
-        return [("gain", t) for t in addable_dice(s, p.bid)]
-    if sp == "upgrade_combo":
-        out = [("level", c) for c in CATS]
-        out += [
-            ("box", c) for c in CATS if p.boxes[CIDX[c]] - CAT[c]["boxes"] < CAT[c]["extra_max"]
-        ]
-        return out
-    if sp == "remove_die":
-        return [("drop", t) for t in sorted(set(p.current + p.nxt + tuple(t for t, _ in p.action)))]
-    raise AssertionError(sp)
-
-
-def action_points(s: State, a: tuple) -> int:
-    """Points a ("score", cat, commit) action would earn for the acting seat."""
-    if a[0] == "scratch":
-        return SPEC["scratch"]["score"]
-    p = s.players[current(s)]
-    cat, commit = a[1], a[2]
-    base = score_options(cat, [v for _, v in p.hand])[commit]
-    return box_points(s.cfg, cat, p.levels[CIDX[cat]], base, len(commit))
 
 
 def _set(s: State, seat: int, p: Player, **kw) -> State:
@@ -392,10 +622,123 @@ def _roll(types, rng) -> tuple:
     return tuple((t, rng.choice(DICE[t]["faces"])) for t in types)
 
 
+# ---------------------------------------------------------------- legal
+def discard_options(s: State, p: Player, cid: str) -> list:
+    if cid in CONS or len(p.jokers) < jokers_limit(s.cfg):
+        return [""]
+    return list(p.jokers)
+
+
+def legal(s: State) -> list:
+    if s.phase == "over":
+        return []
+    seat = current(s)
+    p = s.players[seat]
+    ph = s.phase
+    if ph == "draft":
+        return [("keep", j) for j in p.dealt]
+    if ph == "pull":
+        return list(_pull_options(p.current, p.need))
+    if ph in ("hold", "score"):
+        out: list = []
+        if p.flips_left > 0:
+            seen: set = set()
+            for i, d in enumerate(p.hand):
+                if d not in seen and opposite(*d) != d[1]:
+                    out.append(("flip", i))
+                seen.add(d)
+        if ph == "hold":
+            return out + [("hold", h) for h in holds(p.hand)]
+        f = fx(p.jokers)
+        vals = [v for _, v in p.hand]
+        if p.chips > 0:
+            seen = set()
+            for i, d in enumerate(p.hand):
+                if d in seen:
+                    continue
+                seen.add(d)
+                fc = DICE[d[0]]["faces"]
+                for dl in (1, -1):
+                    if min(fc) <= d[1] + dl <= max(fc):
+                        out.append(("chip", i, dl))
+        for c in CATS:
+            if open_boxes(p, c) <= 0:
+                continue
+            out.append(("scratch", c))
+            for commit in score_options(c, vals, f.wild):
+                out.append(("score", c, commit))
+        return out
+    if ph == "place":
+        return place_legal(s, seat)
+    return task_legal(s)
+
+
+def place_legal(s: State, seat: int) -> list:
+    p = s.players[seat]
+    out: list = [("pass",)]
+    subs = [h for h in holds(p.action) if h]
+    for key, need in open_spaces(s, seat):
+        for h in subs:
+            if sum(p.action[i][1] for i in h) >= need:
+                out.append(("place", key, h))
+    if s.cfg.shop_mode == "purchase" and s.cfg.jokers == "on" and not p.bought:
+        for cid in s.row:
+            cost = card_cost(s.cfg, cid)
+            for disc in discard_options(s, p, cid):
+                if s.cfg.purchase_pay == "all":
+                    if p.action and sum(v for _, v in p.action) >= cost:
+                        out.append(("buy", cid, tuple(range(len(p.action))), disc))
+                else:
+                    for h in subs:
+                        if sum(p.action[i][1] for i in h) >= cost:
+                            out.append(("buy", cid, h, disc))
+    return out
+
+
+def task_legal(s: State) -> list:
+    t = s.tasks[0]
+    kind, seat = t[0], t[1]
+    p = s.players[seat]
+    if kind == "keep":
+        return [("keepdie", i) for i in range(len(t[2]))]
+    if kind == "gain":
+        out = [("gain", d) for i, d in enumerate(DTYPES) if s.supply[i] > 0]
+        return out or [("skip",)]
+    if kind == "drop":
+        if pool_size(p) <= LIM["pool_min"]:
+            return [("skip",)]
+        return [("drop", d) for d in sorted(set(p.current + p.nxt))]
+    if kind == "buy":
+        bid = t[2]
+        out = [("skip",)]
+        for cid in s.row:
+            if card_cost(s.cfg, cid) <= bid:
+                out += [("buy", cid, d) for d in discard_options(s, p, cid)]
+        return out
+    if kind == "take":
+        cid = t[2]
+        return [("take", d) for d in discard_options(s, p, cid)] + [("skip",)]
+    if kind == "seat":
+        taken = {x[1] for x in s.picks}
+        return [("seat", i) for i in range(s.cfg.n) if i not in taken]
+    raise AssertionError(kind)
+
+
+# ---------------------------------------------------------------- roll phase
 def _begin_player(s: State, rng) -> State:
     seat = s.order[s.pos]
     p = s.players[seat]
-    s = _set(s, seat, replace(p, pulled=(), need=p.pull), phase="pull")
+    f = fx(p.jokers)
+    chips = min(p.chips + f.chips_round, chips_cap(p)) if f.chips_round else p.chips
+    kept = len(p.kept)
+    s = _set(
+        s,
+        seat,
+        replace(
+            p, pulled=(), need=max(0, pull_eff(p) - kept), chips=chips, flips_left=f.flip, hand=()
+        ),
+        phase="pull",
+    )
     return _advance_pull(s, rng)
 
 
@@ -414,18 +757,17 @@ def _advance_pull(s: State, rng) -> State:
             need -= len(cur)
             cur = []
             continue
-        if s.cfg.pull_draw == "random":
-            idx = set(rng.sample(range(len(cur)), need))
-            pulled += [cur[i] for i in idx]
-            cur = [d for i, d in enumerate(cur) if i not in idx]
+        if len(set(cur)) == 1:
+            pulled += cur[:need]
+            cur = cur[need:]
             need = 0
             break
         p2 = replace(
             p, current=tuple(sorted(cur)), nxt=tuple(sorted(nxt)), pulled=tuple(pulled), need=need
         )
         return _set(s, seat, p2, phase="pull")
-    hand = _roll(pulled, rng)
-    rl = SPEC["rolls_per_turn"] - 1
+    hand = _roll(pulled, rng) + p.kept
+    rl = SPEC["rolls_per_turn"] + fx(p.jokers).rolls - 1
     p2 = replace(
         p,
         current=tuple(sorted(cur)),
@@ -433,10 +775,11 @@ def _advance_pull(s: State, rng) -> State:
         pulled=(),
         need=0,
         hand=hand,
+        kept=(),
         rolls_left=rl,
     )
     s = _set(s, seat, p2, phase="hold" if rl > 0 else "score")
-    return _log(s, ("pull", seat, s.round, len(hand), p.pull))
+    return _log(s, ("pull", seat, s.round, len(hand), pull_eff(p)))
 
 
 def apply(s: State, a: tuple, rng: random.Random) -> State:
@@ -445,15 +788,34 @@ def apply(s: State, a: tuple, rng: random.Random) -> State:
     seat = current(s)
     p = s.players[seat]
     kind = a[0]
-    if s.phase == "pull":
+    ph = s.phase
+    if ph == "draft":
+        if kind != "keep" or a[1] not in p.dealt:
+            raise ValueError(a)
+        back = tuple(j for j in p.dealt if j != a[1])
+        s = _set(s, seat, replace(p, jokers=(a[1],), dealt=()), deck=s.deck + back)
+        s = _log(s, ("start", seat, a[1], p.dealt))
+        if s.pos + 1 < s.cfg.n:
+            return replace(s, pos=s.pos + 1)
+        deck = list(s.deck)
+        rng.shuffle(deck)
+        return _start_game(replace(s, deck=tuple(deck)), rng)
+    if ph == "pull":
         if kind != "pull" or len(a[1]) != p.need:
             raise ValueError(a)
         cur = list(p.current)
         for t in a[1]:
-            cur.remove(t)  # ValueError if not present
+            cur.remove(t)
         p2 = replace(p, current=tuple(cur), pulled=p.pulled + tuple(a[1]), need=0)
         return _advance_pull(_set(s, seat, p2), rng)
-    if s.phase == "hold":
+    if kind == "flip" and ph in ("hold", "score"):
+        i = a[1]
+        if p.flips_left <= 0 or not 0 <= i < len(p.hand):
+            raise ValueError(a)
+        t, v = p.hand[i]
+        hand = p.hand[:i] + ((t, opposite(t, v)),) + p.hand[i + 1 :]
+        return _set(s, seat, replace(p, hand=hand, flips_left=p.flips_left - 1))
+    if ph == "hold":
         if kind != "hold":
             raise ValueError(a)
         keep = set(a[1])
@@ -468,11 +830,11 @@ def apply(s: State, a: tuple, rng: random.Random) -> State:
         return _set(
             s, seat, replace(p, hand=hand, rolls_left=rl), phase="hold" if rl > 0 else "score"
         )
-    if s.phase == "score":
+    if ph == "score":
         return _apply_score(s, seat, p, a, rng)
-    if s.phase == "place":
+    if ph == "place":
         return _apply_place(s, seat, p, a, rng)
-    return _apply_resolve(s, seat, p, a, rng)
+    return _apply_task(s, seat, p, a, rng)
 
 
 def _apply_score(s, seat, p, a, rng):
@@ -491,14 +853,20 @@ def _apply_score(s, seat, p, a, rng):
     ci = CIDX[cat]
     if open_boxes(p, cat) <= 0:
         raise ValueError(a)
+    f = fx(p.jokers)
+    att: list = []
     if kind == "scratch":
         commit, pts = (), SPEC["scratch"]["score"]
     else:
         commit = tuple(sorted(a[2]))
-        opts = score_options(cat, [v for _, v in p.hand])
+        opts = score_options(cat, [v for _, v in p.hand], f.wild)
         if commit not in opts:
             raise ValueError(a)
-        pts = box_points(s.cfg, cat, p.levels[ci], opts[commit], len(commit))
+        pts, att = points(f, cat, commit, opts[commit], len(p.hand) - len(commit), True)
+        if p.filled[ci] >= BASE_BOXES[ci]:  # a joker-sourced box: attribute its base score
+            owner = next((j for j, c, _ in f.boxes if c == cat), None)
+            if owner:
+                att.append((owner, opts[commit]))
     left = list(p.hand)
     used = []
     for v in commit:
@@ -513,11 +881,23 @@ def _apply_score(s, seat, p, a, rng):
         filled=filled,
         upper=p.upper + (pts if cat in UPPER else 0),
         lower=p.lower + (0 if cat in UPPER else pts),
-        bid=sum(v for _, v in left),
+        flips_left=0,
     )
     s = _set(s, seat, p2)
     s = _log(
-        s, ("score", seat, s.round, cat, pts, len(commit), p2.bid, len(left), kind == "scratch")
+        s,
+        (
+            "score",
+            seat,
+            s.round,
+            cat,
+            pts,
+            len(commit),
+            dice_bid(left),
+            len(left),
+            kind == "scratch",
+            tuple(att),
+        ),
     )
     pos = s.pos + 1
     if pos < s.cfg.n:
@@ -525,149 +905,352 @@ def _apply_score(s, seat, p, a, rng):
     return _start_action(replace(s, pos=pos), rng)
 
 
-def _start_action(s, rng):
+# ---------------------------------------------------------------- action phase
+def _start_action(s: State, rng) -> State:
+    s = replace(
+        s,
+        board={},
+        tasks=(),
+        picks=(),
+        occ=(),
+        bought=False,
+        players=tuple(replace(p, passed=False, bought=False, spent=()) for p in s.players),
+    )
     if s.cfg.action_phase == "off":
-        return _finish_round(s, rng)
-    q = tuple(x for x in s.order if s.players[x].action)
+        return _start_resolve(s, rng)
+    return _next_lap(s, rng)
+
+
+def _next_lap(s: State, rng) -> State:
+    q = tuple(x for x in s.order if not s.players[x].passed and s.players[x].action)
     if not q:
-        return _finish_round(s, rng)
-    return replace(s, phase="place", queue=q, board={}, chain=0)
+        return _start_resolve(s, rng)
+    return replace(s, phase="place", queue=q)
+
+
+def _subset_bid(p: Player, idxs) -> tuple:
+    idxs = tuple(sorted(set(idxs)))
+    if not idxs or idxs[0] < 0 or idxs[-1] >= len(p.action):
+        raise ValueError(idxs)
+    return idxs, tuple(p.action[i] for i in idxs)
 
 
 def _apply_place(s, seat, p, a, rng):
-    if a[0] == "pass":
-        s = _log(s, ("place", seat, s.round, "", p.bid, "pass"))
-        if s.chain:
-            s = _log(s, ("chain", s.chain))
-        s = replace(s, queue=s.queue[1:], chain=0)
-        return _after_place(s, rng)
-    if a[0] != "place" or a not in place_options(s, seat):
-        raise ValueError(a)
-    sp = a[1]
-    board = dict(s.board)
-    occ = board.get(sp, ())
     queue = s.queue[1:]
-    chain = 0
-    kind = "empty"
-    pl = list(s.players)
-    if occ and sp != "turn_order" and s.cfg.placement == "bump":
-        kind = "bump"
-        board[sp] = (seat,)
-        queue = occ + queue
-        chain = s.chain + 1
-        for o in occ:
-            pl[o] = replace(pl[o], placed="")
-        s = _log(s, ("bump", seat, occ, s.round, chain))
-    elif occ:
-        kind = "join"
-        board[sp] = occ + (seat,)
-    else:
-        board[sp] = (seat,)
-    if s.chain and kind != "bump":
-        s = _log(s, ("chain", s.chain))
-    pl[seat] = replace(p, placed=sp)
-    s = _log(s, ("place", seat, s.round, sp, p.bid, kind))
-    s = replace(s, players=tuple(pl), board=board, queue=queue, chain=chain)
-    return _after_place(s, rng)
-
-
-def _after_place(s, rng):
-    if s.queue:
-        return s
-    return _start_resolve(s, rng)
-
-
-def _start_resolve(s, rng):
-    pl = list(s.players)
-    need = []
-    lose = _lose_die(s)
-    for seat in s.order:
-        p = pl[seat]
-        sp = p.placed
-        if not sp:
-            continue
-        eff = SP[sp]["effect"]
-        s = _log(s, ("eff", seat, s.round, sp, p.bid, len(s.board.get(sp, ())), ""))
-        if eff == "pull_plus_1":
-            act = p.action
-            if lose and act:
-                j = min(range(len(act)), key=lambda i: act[i][1])
-                act = act[:j] + act[j + 1 :]
-            pl[seat] = replace(p, pull=min(p.pull + 1, s.cfg.pull_max), action=act)
-            pl[seat] = replace(pl[seat], placed="")
-        elif eff == "gain_chip":
-            pl[seat] = replace(p, chips=min(p.chips + 1, SPEC["limits"]["chips_max"]), placed="")
-        elif eff == "set_turn_order":
-            pass  # handled in _finish_round
-        else:
-            need.append(seat)
-    s = replace(s, players=tuple(pl))
-    if need:
-        return replace(s, phase="resolve", queue=tuple(need))
-    return _finish_round(s, rng)
-
-
-def _apply_resolve(s, seat, p, a, rng):
-    sp = p.placed
-    kind = a[0]
-    if sp == "add_die" and kind == "gain" and a[1] in addable_dice(s, p.bid):
-        p2 = replace(p, nxt=tuple(sorted(p.nxt + (a[1],))))
-        info = a[1]
-    elif sp == "upgrade_combo" and kind in ("level", "box") and a[1] in CAT:
-        ci = CIDX[a[1]]
-        if kind == "level":
-            p2 = replace(p, levels=p.levels[:ci] + (p.levels[ci] + 1,) + p.levels[ci + 1 :])
-        else:
-            if p.boxes[ci] - CAT[a[1]]["boxes"] >= CAT[a[1]]["extra_max"]:
-                raise ValueError(a)
-            p2 = replace(p, boxes=p.boxes[:ci] + (p.boxes[ci] + 1,) + p.boxes[ci + 1 :])
-        info = f"{kind}:{a[1]}"
-    elif sp == "remove_die" and kind == "drop" and pool_size(p) > SPEC["limits"]["pool_min"]:
-        t = a[1]
-        if t in p.nxt:
-            lst = list(p.nxt)
-            lst.remove(t)
-            p2 = replace(p, nxt=tuple(lst))
-        elif any(d[0] == t for d in p.action):
-            j = next(i for i, d in enumerate(p.action) if d[0] == t)
-            p2 = replace(p, action=p.action[:j] + p.action[j + 1 :])
-        elif t in p.current:
-            lst = list(p.current)
-            lst.remove(t)
-            p2 = replace(p, current=tuple(lst))
-        else:
-            raise ValueError(a)
-        info = t
-    else:
+    if a[0] == "pass":
+        s = _log(s, ("pass", seat, s.round, dice_bid(p.action)))
+        s = _set(s, seat, replace(p, passed=True), queue=queue)
+        return _after_turn(s, rng)
+    if a[0] == "buy":
+        return _apply_buy(s, seat, p, a, rng)
+    if a[0] != "place":
         raise ValueError(a)
-    p2 = replace(p2, placed="")
+    key = a[1]
+    need = dict(open_spaces(s, seat)).get(key)
+    if need is None:
+        raise ValueError(a)
+    idxs, dice = _subset_bid(p, a[2])
+    bid = dice_bid(dice)
+    if bid < need:
+        raise ValueError(a)
+    board = dict(s.board)
+    stacks = board.get(key, ())
+    pl = list(s.players)
+    kind = "new"
+    if stacks and not is_shared(s.cfg, _name(key)):
+        kind = "bump"
+        (oseat, odice) = stacks[0]
+        board[key] = ((seat, dice),)
+        po = pl[oseat]
+        pl[oseat] = replace(po, action=po.action + odice, passed=False)
+        queue = (oseat,) + tuple(x for x in queue if x != oseat)
+        s = _log(s, ("bump", oseat, seat, s.round, key, dice_bid(odice), bid))
+    else:
+        board[key] = stacks + ((seat, dice),)
+    keep = tuple(d for i, d in enumerate(p.action) if i not in idxs)
+    pl[seat] = replace(pl[seat], action=keep)
+    s = _log(s, ("place", seat, s.round, key, bid, len(dice), kind, len(stacks)))
+    s = replace(s, players=tuple(pl), board=board, queue=queue)
+    return _after_turn(s, rng)
+
+
+def _after_turn(s, rng):
+    q = tuple(x for x in s.queue if not s.players[x].passed and s.players[x].action)
+    if q:
+        return replace(s, queue=q)
+    return _next_lap(replace(s, queue=()), rng)
+
+
+def _apply_buy(s, seat, p, a, rng):
+    cfg = s.cfg
+    if cfg.shop_mode != "purchase" or cfg.jokers != "on" or p.bought:
+        raise ValueError(a)
+    _, cid, idxs, disc = a
+    if cid not in s.row:
+        raise ValueError(a)
+    idxs, dice = _subset_bid(p, idxs)
+    if cfg.purchase_pay == "all" and len(idxs) != len(p.action):
+        raise ValueError(a)
+    pips = dice_bid(dice)
+    if pips < card_cost(cfg, cid) or disc not in discard_options(s, p, cid):
+        raise ValueError(a)
+    keep = tuple(d for i, d in enumerate(p.action) if i not in idxs)
+    p2 = replace(p, action=keep, spent=p.spent + tuple(t for t, _ in dice), bought=True)
     s = _set(s, seat, p2, queue=s.queue[1:])
-    s = _log(s, ("res", seat, s.round, sp, p.bid, info))
-    if s.queue:
+    s = _log(s, ("buyturn", seat, s.round, cid, pips, len(dice)))
+    s = _acquire(s, seat, cid, disc, rng, False, "purchase", pips)
+    return _after_turn(s, rng)
+
+
+# ---------------------------------------------------------------- shop mechanics
+def _draw(s: State, rng) -> tuple:
+    deck, disc = list(s.deck), list(s.discard)
+    if not deck and disc:
+        rng.shuffle(disc)
+        deck, disc = disc, []
+    if not deck:
+        return None, s
+    c = deck.pop(0)
+    return c, replace(s, deck=tuple(deck), discard=tuple(disc))
+
+
+def _refill(s: State, rng) -> State:
+    if s.cfg.jokers != "on":
         return s
+    size = row_size(s.cfg)
+    row = list(s.row)
+    while len(row) < size:
+        c, s = _draw(s, rng)
+        if c is None:
+            s = _log(s, ("rowshort", s.round, len(row), size))
+            break
+        row.append(c)
+    return replace(s, row=tuple(row))
+
+
+def _acquire(s, seat, cid, disc, rng, in_resolve, via, bid) -> State:
+    p = s.players[seat]
+    row = tuple(c for c in s.row if c != cid)
+    discard = list(s.discard)
+    s = replace(s, row=row, bought=True)
+    if cid in CONS:
+        discard.append(cid)
+        eff = CONS[cid]["effect"]
+        if "gain_die" in eff:
+            ti = DTYPES.index(eff["gain_die"])
+            if s.supply[ti] > 0:
+                sup = list(s.supply)
+                sup[ti] -= 1
+                p = replace(p, nxt=tuple(sorted(p.nxt + (eff["gain_die"],))))
+                s = replace(s, supply=tuple(sup))
+                s = _log(s, ("gain", seat, s.round, eff["gain_die"], "card"))
+            else:
+                s = _log(s, ("stockout", seat, s.round, eff["gain_die"]))
+        elif "remove_die" in eff:
+            if in_resolve:
+                s = replace(s, tasks=(("drop", seat, 1),) + s.tasks)
+            else:
+                p = replace(p, drops=p.drops + 1)
+    else:
+        jk = list(p.jokers)
+        if disc:
+            jk.remove(disc)
+            discard.append(disc)
+        jk.append(cid)
+        p = replace(p, jokers=tuple(sorted(jk)))
+    s = replace(_set(s, seat, p), discard=tuple(discard))
+    s = _log(s, ("acq", seat, s.round, cid, via, disc, bid))
+    if via == "purchase" or (via == "shop" and s.cfg.shop_refill == "each_buy"):
+        s = _refill(s, rng)
+    return s
+
+
+# ---------------------------------------------------------------- resolve
+def _start_resolve(s: State, rng) -> State:
+    pl = list(s.players)
+    sup = list(s.supply)
+    tasks = []
+    occ = []
+    order = {x: i for i, x in enumerate(s.order)}
+    for key, stacks in s.board.items():
+        name = _name(key)
+        for seat, dice in stacks:
+            p = pl[seat]
+            bid = dice_bid(dice)
+            back = tuple(t for t, _ in dice)
+            if name == "keep":
+                tasks.append((0, -bid, order[seat], ("keep", seat, dice)))
+                continue
+            pl[seat] = p = replace(p, nxt=tuple(sorted(p.nxt + back)))
+            s = _log(s, ("eff", seat, s.round, name, bid, len(stacks)))
+            if name == "upgrade_pull":
+                pl[seat] = replace(p, pull=min(p.pull + 1, LIM["pull_max"]))
+            elif name == "face_chip":
+                pl[seat] = replace(p, chips=min(p.chips + 1, chips_cap(p)))
+            elif name == "cash_in":
+                pl[seat] = replace(p, bonus=p.bonus + bid // 2)
+            elif name == "add_die":
+                tasks.append((1, -bid, order[seat], ("gain", seat)))
+                s = _log(
+                    s,
+                    (
+                        "addstock",
+                        seat,
+                        s.round,
+                        tuple(DTYPES[i] for i in range(len(sup)) if sup[i] == 0),
+                    ),
+                )
+            elif name == "remove_die":
+                tasks.append((1, -bid, order[seat], ("drop", seat, 1)))
+            elif name == "shop":
+                tasks.append((2, -bid, order[seat], ("buy", seat, bid)))
+            elif name == "card":
+                tasks.append((2, s.row.index(key[5:]), 0, ("take", seat, key[5:], bid)))
+            elif name == "turn_order":
+                occ.append((-bid, order[seat], seat))
+                if s.cfg.turn_order_effect == "choose":
+                    tasks.append((3, -bid, order[seat], ("seat", seat, bid)))
+    for seat, p in enumerate(pl):
+        back = tuple(t for t, _ in p.action) + p.spent
+        extra = [(1, 0, order[seat], ("drop", seat, 1)) for _ in range(p.drops)]
+        tasks += extra
+        pl[seat] = replace(p, nxt=tuple(sorted(p.nxt + back)), action=(), spent=(), drops=0)
+    tasks.sort(key=lambda t: t[:3])
+    occ.sort()
+    s = replace(
+        s,
+        players=tuple(pl),
+        supply=tuple(sup),
+        tasks=tuple(t[3] for t in tasks),
+        occ=tuple(x[2] for x in occ),
+        phase="resolve",
+        picks=(),
+    )
+    # row exists as the shop step begins: record for snipe/exhaustion stats
+    return _run_tasks(s, rng)
+
+
+def _run_tasks(s: State, rng) -> State:
+    while s.tasks:
+        t = s.tasks[0]
+        kind, seat = t[0], t[1]
+        p = s.players[seat]
+        if kind == "take" and discard_options(s, p, t[2]) == [""]:
+            s = replace(s, tasks=s.tasks[1:])
+            s = _acquire(s, seat, t[2], "", rng, True, "card", t[3])
+            continue
+        if kind == "drop" and pool_size(p) <= LIM["pool_min"]:
+            s = replace(s, tasks=s.tasks[1:])
+            continue
+        if kind == "gain" and not any(s.supply):
+            s = replace(s, tasks=s.tasks[1:])
+            continue
+        if kind == "buy" and not any(card_cost(s.cfg, c) <= t[2] for c in s.row):
+            s = replace(s, tasks=s.tasks[1:])
+            s = _log(s, ("shopbuy", seat, s.round, "", t[2], len(s.row)))
+            continue
+        if kind == "seat" and s.cfg.n - len(s.picks) == 1:
+            taken = {x[1] for x in s.picks}
+            pos = next(i for i in range(s.cfg.n) if i not in taken)
+            s = replace(s, tasks=s.tasks[1:], picks=s.picks + ((seat, pos),))
+            continue
+        return replace(s, phase="resolve")
+    return _end_step(s, rng)
+
+
+def _apply_task(s, seat, p, a, rng):
+    if a not in task_legal(s):
+        raise ValueError(a)
+    t = s.tasks[0]
+    kind = t[0]
+    s = replace(s, tasks=s.tasks[1:])
+    if kind == "keep":
+        i = a[1]
+        dice = t[2]
+        rest = tuple(d[0] for j, d in enumerate(dice) if j != i)
+        p2 = replace(p, nxt=tuple(sorted(p.nxt + rest)), kept=p.kept + (dice[i],))
+        s = _set(s, seat, p2)
+        s = _log(s, ("res", seat, s.round, "keep", dice[i][1], dice[i][0]))
+    elif kind == "gain":
+        if a[0] == "gain":
+            ti = DTYPES.index(a[1])
+            sup = list(s.supply)
+            sup[ti] -= 1
+            s = replace(
+                _set(s, seat, replace(p, nxt=tuple(sorted(p.nxt + (a[1],))))), supply=tuple(sup)
+            )
+            s = _log(s, ("res", seat, s.round, "add_die", 0, a[1]))
+    elif kind == "drop":
+        if a[0] == "drop":
+            ti = DTYPES.index(a[1])
+            sup = list(s.supply)
+            sup[ti] += 1
+            if a[1] in p.nxt:
+                lst = list(p.nxt)
+                lst.remove(a[1])
+                p2 = replace(p, nxt=tuple(lst))
+            else:
+                lst = list(p.current)
+                lst.remove(a[1])
+                p2 = replace(p, current=tuple(lst))
+            p2 = replace(p2, chips=min(p2.chips + t[2], chips_cap(p2)))
+            s = replace(_set(s, seat, p2), supply=tuple(sup))
+            s = _log(s, ("res", seat, s.round, "remove_die", 0, a[1]))
+    elif kind == "buy":
+        if a[0] == "buy":
+            nrow = len(s.row)
+            s = _acquire(s, seat, a[1], a[2], rng, True, "shop", t[2])
+            s = _log(s, ("shopbuy", seat, s.round, a[1], t[2], nrow))
+        else:
+            s = _log(s, ("shopbuy", seat, s.round, "", t[2], len(s.row)))
+    elif kind == "take":
+        if a[0] == "take":
+            s = _acquire(s, seat, t[2], a[1], rng, True, "card", t[3])
+    elif kind == "seat":
+        s = replace(s, picks=s.picks + ((seat, a[1]),))
+    return _run_tasks(s, rng)
+
+
+def _end_step(s: State, rng) -> State:
+    if s.cfg.jokers == "on":
+        s = _refill(s, rng)
+        if not s.bought and s.row:
+            old, row = s.row[0], s.row[1:]
+            s = replace(s, row=row, discard=s.discard + (old,))
+            s = _refill(s, rng)
+            s = _log(s, ("rotate", s.round, old))
     return _finish_round(s, rng)
 
 
-def _finish_round(s, rng):
+def _finish_round(s: State, rng) -> State:
     pl = []
     for p in s.players:
-        nxt = tuple(sorted(p.nxt + tuple(t for t, _ in p.action)))
-        cur = p.current
+        cur, nxt = p.current, p.nxt
         if not cur:
             cur, nxt = nxt, ()
-        pl.append(replace(p, current=cur, nxt=nxt, action=(), bid=0, placed="", hand=()))
+        pl.append(replace(p, current=cur, nxt=nxt, action=(), hand=(), passed=False, bought=False))
     order = s.order
-    if s.cfg.order == "rotate":
-        nord = order[1:] + order[:1]
+    occ = s.occ
+    if s.cfg.turn_order_effect == "choose":
+        slots: list = [None] * s.cfg.n
+        for seat, pos in s.picks:
+            slots[pos] = seat
+        rest = [x for x in order if x not in {q for q, _ in s.picks}]
+        nord = tuple(slots[i] if slots[i] is not None else rest.pop(0) for i in range(s.cfg.n))
     else:
-        occ = s.board.get("turn_order", ())
-        first = sorted(occ, key=lambda x: (-s.players[x].bid, order.index(x)))
-        nord = tuple(first) + tuple(x for x in order if x not in occ)
+        nord = tuple(occ) + tuple(x for x in order if x not in occ)
     rnd = s.round + 1
-    s = replace(s, players=tuple(pl), round=rnd, board={}, queue=(), chain=0, order=nord, pos=0)
+    s = replace(
+        s, players=tuple(pl), round=rnd, board={}, queue=(), tasks=(), order=nord, pos=0, picks=()
+    )
     if rnd >= ROUNDS:
         return replace(s, phase="over")
-    s = _log(s, ("round", rnd, nord))
+    s = _log(
+        s,
+        ("round", rnd, nord),
+        ("row", rnd, s.row),
+        ("held", rnd, tuple(len(p.jokers) for p in pl)),
+    )
     return _begin_player(s, rng)
 
 
@@ -676,15 +1259,13 @@ def to_json(s: State) -> dict:
         return {
             "current": list(p.current),
             "next": list(p.nxt),
-            "pull": p.pull,
+            "pull": pull_eff(p),
             "chips": p.chips,
-            "levels": dict(zip(CATS, p.levels, strict=True)),
-            "boxes": dict(zip(CATS, p.boxes, strict=True)),
+            "jokers": list(p.jokers),
             "filled": dict(zip(CATS, p.filled, strict=True)),
             "hand": [list(d) for d in p.hand],
             "action": [list(d) for d in p.action],
-            "bid": p.bid,
-            "placed": p.placed,
+            "passed": p.passed,
             "score": total(p),
         }
 
@@ -694,6 +1275,7 @@ def to_json(s: State) -> dict:
         "order": list(s.order),
         "current": current(s),
         "players": [pj(p) for p in s.players],
-        "board": {k: list(v) for k, v in s.board.items()},
+        "board": {k: [[x[0], [list(d) for d in x[1]]] for x in v] for k, v in s.board.items()},
+        "row": list(s.row),
         "options": dict(s.cfg.__dict__),
     }
