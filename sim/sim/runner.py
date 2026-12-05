@@ -7,9 +7,12 @@ from collections import Counter, defaultdict
 
 from engine import game as g
 from engine.bots import BOTS
-from engine.game import CATS, DICE, ROUNDS, SPEC
+from engine.bots import scripted as sb
+from engine.game import CATS, CONS, DICE, JOKERS, ROUNDS, SPEC
 
 HEAVY_EVERY = 4  # option-count / max-box stats on every 4th game only (cost)
+TAGS = ("small", "kinds", "straights", "upper")
+SYNERGY_DICE = {"wild_ones": ("d6odd", 2), "big_family": ("d6even", 3), "kinfolk": ("d6even", 3)}
 
 
 def _zero() -> list:
@@ -76,50 +79,81 @@ class Agg:
                 return v
         return max(h)
 
+    def hmean(self, key: str) -> float:
+        h = self.hist.get(key)
+        if not h:
+            return float("nan")
+        return sum(k * v for k, v in h.items()) / sum(h.values())
+
 
 def _pool(p) -> list:
-    return list(p.current + p.nxt + tuple(t for t, _ in p.action))
+    return list(p.current + p.nxt + tuple(t for t, _ in p.action) + tuple(t for t, _ in p.kept))
+
+
+def _cos(a: list, b: list) -> float:
+    na = sum(x * x for x in a) ** 0.5
+    nb = sum(x * x for x in b) ** 0.5
+    return sum(x * y for x, y in zip(a, b, strict=True)) / (na * nb) if na and nb else 0.0
 
 
 def play(n: int, names: list, opts: dict, seed: int, heavy: bool, agg: Agg) -> tuple:
     rng = random.Random(seed)
-    s = g.new_game(n, rng, opts)
+    gifts = {i: nm[5:] for i, nm in enumerate(names) if nm.startswith("gift_")}
+    s = g.new_game(n, rng, opts, gifts or None)
+    cfg = s.cfg
     bots = [BOTS[nm]() for nm in names]
     last_round = 0
-    chips_peak = [0] * n
+    chips_peak = 0
     pool_peak = [0] * n
     type_peak: dict = defaultdict(int)
     leaders: list = []
     at7 = None
     init_order = s.order
+    jk7 = None
     while not g.is_over(s):
         seat = g.current(s)
         bot = bots[seat]
         ph = s.phase
-        lazy = ph == "hold" and getattr(bot, "lazy_hold", False)
-        legal = None if lazy else g.legal(s)
         nm = names[seat]
+        legal = g.legal(s) if (ph == "pull" or nm == "random") else None
         if heavy and ph == "score" and nm != "random":
             p = s.players[seat]
+            f = g.fx(p.jokers)
             vals = [v for _, v in p.hand]
             mx = 0
             nopt = 0
+            kmax = 0
             for c in CATS:
                 if g.open_boxes(p, c) > 0:
                     nopt += 1
-                    for commit, base in g.score_options(c, vals).items():
-                        nopt += 1
-                        mx = max(mx, g.box_points(s.cfg, c, p.levels[g.CIDX[c]], base, len(commit)))
+                    ops = g.score_options(c, vals, f.wild)
+                    nopt += len(ops)
+                    if ops and g.CAT[c]["commit"] == "kickers":
+                        ls = [len(k) for k in ops]
+                        kmax = max(kmax, max(ls) - min(ls))
+                    for commit, base in ops.items():
+                        mx = max(mx, g.points(f, c, commit, base, len(vals) - len(commit)))
             a = bot.choose(s, legal, rng)
             if a[0] in ("score", "scratch"):
                 pts = g.action_points(s, a)
                 agg.o(f"notmax|{nm}", float(pts < mx))
                 agg.hist[f"h:opts|{nm}"][nopt] += 1
+                agg.hist[f"h:kick|{nm}"][kmax] += 1
         else:
             a = bot.choose(s, legal, rng)
-        if ph == "place" and hasattr(bot, "pref"):
-            agg.o(f"blocked|{nm}", float(bot.blocked))
-            agg.o(f"pref|{nm}|{bot.pref}", 1.0)
+        if ph == "place":
+            info = getattr(bot, "info", None)
+            if info is not None:
+                agg.cnt[f"dec|{nm}"] += 1
+                agg.cnt[f"targets2|{nm}"] += int(info["targets2"])
+                if info["key"]:
+                    agg.cnt[f"stk|{nm}"] += 1
+                    agg.cnt[f"filler|{nm}"] += int(info["filler"])
+                bot.info = None
+        evs = getattr(bot, "events", None)
+        if evs:
+            agg.cnt[f"snipe|{nm}"] += len(evs)
+            evs.clear()
         s = g.apply(s, a, rng)
         if s.round != last_round or g.is_over(s):
             last_round = s.round
@@ -128,11 +162,13 @@ def play(n: int, names: list, opts: dict, seed: int, heavy: bool, agg: Agg) -> t
             leaders.append(sc.index(top) if sc.count(top) == 1 else -1)
             if s.round == 7:
                 at7 = leaders[-1]
-            for i, p in enumerate(s.players):
-                chips_peak[i] = max(chips_peak[i], p.chips)
-                pool_peak[i] = max(pool_peak[i], g.pool_size(p))
+                cnts = [len(p.jokers) for p in s.players]
+                mxj = max(cnts)
+                jk7 = cnts.index(mxj) if cnts.count(mxj) == 1 else -1
+            chips_peak = max(chips_peak, sum(p.chips for p in s.players))
             tc: Counter = Counter()
-            for p in s.players:
+            for i, p in enumerate(s.players):
+                pool_peak[i] = max(pool_peak[i], g.pool_size(p))
                 tc.update(_pool(p))
             for t, k in tc.items():
                 type_peak[t] = max(type_peak[t], k)
@@ -142,38 +178,71 @@ def play(n: int, names: list, opts: dict, seed: int, heavy: bool, agg: Agg) -> t
     winners = [i for i, x in enumerate(sc) if x == top]
     win = [(1.0 / len(winners) if i in winners else 0.0) for i in range(n)]
     agg.games += 1
+    agg.hist["h:chips"][chips_peak] += 1
+    tagpts = [Counter() for _ in range(n)]
+    srcs = [[0.0] * (len(CATS) + 2) for _ in range(n)]
+    scored_j = [set() for _ in range(n)]
     for i in range(n):
         nm = names[i]
+        pl = s.players[i]
         agg.o(f"score|{nm}", sc[i])
         agg.o(f"win|{nm}", win[i])
         agg.o(f"winpos|{init_order.index(i)}", win[i])
         agg.o(f"pool|{nm}", pool_peak[i])
         agg.hist[f"h:pool|{nm}"][pool_peak[i]] += 1
-        agg.o(f"chips|{nm}", chips_peak[i])
-        pl = s.players[i]
         comp = Counter(_pool(pl))
         for t in DICE:
             if t != "d6":
                 agg.hist[f"h:ptype|{nm}|{t}"][comp[t]] += 1
-        agg.o(f"upperbonus|{nm}", float(pl.upper >= SPEC["upper_bonus"]["threshold"]))
+        thr, bpts = g.ub_rule(pl)
+        bon = bpts if pl.upper >= thr else 0
+        agg.o(f"upperbonus|{nm}", float(bon > 0))
+        srcs[i][len(CATS)] = bon
+        srcs[i][len(CATS) + 1] = pl.bonus
+        ld = g.fx(pl.jokers).ladder
+        if ld and bon:
+            tagpts[i]["upper"] += max(
+                0, bon - (SPEC["upper_bonus"]["points"] if pl.upper >= 63 else 0)
+            )
+        agg.cnt[f"pg|{nm}"] += 1
+        agg.cnt[f"cash|{nm}"] += pl.bonus
     for t, k in type_peak.items():
         if t != "d6":
             agg.hist[f"h:supply|{t}"][k] += 1
     if n > 1:
-        # leader after 7 rounds wins; lead changes
         if at7 is not None and at7 >= 0:
             agg.o("lead7win", win[at7])
+        if jk7 is not None and jk7 >= 0:
+            agg.o("jk7win", win[jk7])
         seq = [x for x in leaders if x >= 0]
         agg.o("leadchg", sum(1 for a, b in zip(seq, seq[1:], strict=False) if a != b))
+
+    reveal_prev: set = set()
+    turns: Counter = Counter()
+    stacks: Counter = Counter()
+    round_turns: Counter = Counter()
+    round_bumps: Counter = Counter()
+    first_buyer: dict = {}
+    bought_games: set = set()
+    acq_round: dict = {}
     for ev in s.log:
         k = ev[0]
         if k == "round":
             if n > 1 and ev[1] > 0:
                 agg.o("firstwin", win[ev[2][0]])
+                agg.o("lastwin", win[ev[2][-1]])
+        elif k == "row":
+            cur = set(ev[2])
+            for j in cur - reveal_prev:
+                agg.cnt[f"reveal|{j}"] += 1
+            reveal_prev = cur
+        elif k == "held":
+            for i in range(n):
+                agg.o(f"held|{names[i]}|{ev[1]}", ev[2][i])
         elif k == "pull":
             agg.o(f"pulllvl|{names[ev[1]]}|{ev[2]}", ev[4])
         elif k == "score":
-            _, seat, rnd, cat, pts, ncom, bid, nleft, scr = ev
+            _, seat, rnd, cat, pts, ncom, bid, nleft, scr, att = ev
             nm = names[seat]
             agg.cnt[f"catn|{nm}|{cat}"] += 1
             agg.cnt[f"cathit|{nm}|{cat}"] += int(pts > 0)
@@ -183,40 +252,149 @@ def play(n: int, names: list, opts: dict, seed: int, heavy: bool, agg: Agg) -> t
             agg.o(f"box30|{nm}", float(pts >= 30))
             if nleft:
                 agg.hist[f"h:bid|{nm}"][bid] += 1
+            agg.hist[f"h:jchg|{nm}"][len({j for j, _ in att})] += 1
+            srcs[seat][g.CIDX[cat]] += pts
+            for jid, d in att:
+                scored_j[seat].add(jid)
+                if d > 0:
+                    tagpts[seat][JOKERS[jid]["tag"]] += d
         elif k == "place":
-            _, seat, rnd, sp, bid, kind = ev
+            _, seat, rnd, key, bid, nd, kind, nst = ev
             nm = names[seat]
-            if kind == "pass":
-                agg.cnt[f"pass|{nm}"] += 1
-            else:
-                agg.cnt[f"place|{nm}"] += 1
-                agg.cnt[f"pick|{nm}|{sp}"] += 1
-                agg.cnt[f"kind|{nm}|{kind}"] += 1
+            name = g._name(key)
+            agg.cnt[f"place|{nm}"] += 1
+            agg.cnt[f"pick|{nm}|{name}"] += 1
+            agg.cnt[f"kind|{nm}|{kind}"] += 1
+            if not g.is_shared(cfg, name):
+                agg.cnt[f"excl|{nm}"] += 1
+            agg.hist[f"h:dps|{nm}"][nd] += 1
+            turns[(seat, rnd)] += 1
+            stacks[(seat, rnd)] += 1
+            round_turns[rnd] += 1
+        elif k == "buyturn":
+            _, seat, rnd, cid, pips, nd = ev
+            nm = names[seat]
+            agg.cnt[f"place|{nm}"] += 1
+            agg.cnt[f"pick|{nm}|shop"] += 1
+            agg.cnt[f"buyturn|{nm}"] += 1
+            turns[(seat, rnd)] += 1
+            round_turns[rnd] += 1
+        elif k == "pass":
+            agg.cnt[f"pass|{names[ev[1]]}"] += 1
+            turns[(ev[1], ev[2])] += 1
+            round_turns[ev[2]] += 1
         elif k == "bump":
-            for o in ev[2]:
-                agg.cnt[f"bumped|{names[o]}"] += 1
-        elif k == "chain":
-            agg.hist["h:chain"][ev[1]] += 1
-        elif k == "res":
-            _, seat, rnd, sp, bid, info = ev
-            nm = names[seat]
-            if sp == "add_die":
-                agg.cnt[f"adddie|{nm}|{info}"] += 1
-            elif sp == "upgrade_combo":
-                kd, cat = info.split(":")
-                agg.cnt[f"{kd}|{nm}|{cat}"] += 1
+            _, oseat, seat, rnd, key, obid, bid = ev
+            agg.cnt[f"bumped|{names[oseat]}"] += 1
+            round_bumps[rnd] += 1
+            if key.startswith("card:") or key == "shop":
+                agg.cnt[f"cardbump|{names[oseat]}"] += 1
         elif k == "eff":
             if ev[3] == "upgrade_pull":
                 agg.cnt[f"pullbuy|{names[ev[1]]}"] += 1
-    agg.cnt["player_games|*"] += 0
+        elif k == "res":
+            _, seat, rnd, sp, bid, info = ev
+            if sp == "add_die":
+                agg.cnt[f"adddie|{names[seat]}|{info}"] += 1
+            elif sp == "remove_die":
+                agg.cnt[f"remdie|{names[seat]}"] += 1
+        elif k == "addstock":
+            agg.cnt["addres"] += 1
+            for t in ev[3]:
+                agg.cnt[f"stockout|{t}"] += 1
+        elif k == "stockout":
+            agg.cnt[f"stockout|{ev[3]}"] += 1
+        elif k == "start":
+            agg.cnt[f"acqn|{names[ev[1]]}"] += 1
+        elif k == "acq":
+            _, seat, rnd, cid, via, disc, bid = ev
+            nm = names[seat]
+            agg.cnt[f"buy|{nm}"] += 1
+            agg.cnt[f"buyvia|{nm}|{via}"] += 1
+            if cid in CONS:
+                agg.cnt[f"consum|{nm}"] += 1
+            else:
+                acq_round[(seat, cid)] = rnd
+                agg.cnt[f"acqn|{nm}"] += 1
+                agg.cnt[f"bought|{cid}"] += 1
+                bought_games.add(cid)
+            if disc:
+                agg.cnt[f"swap|{nm}"] += 1
+                if rnd - acq_round.get((seat, disc), -9) <= 1:
+                    agg.cnt[f"denial|{nm}"] += 1
+            if rnd not in first_buyer:
+                first_buyer[rnd] = seat
+        elif k == "shopbuy":
+            _, seat, rnd, cid, bid, nrow = ev
+            nm = names[seat]
+            agg.cnt[f"shopbuyers|{nm}"] += 1
+            agg.cnt[f"shopnone|{nm}"] += int(not cid)
+            agg.cnt[f"shopbuyers_r|{rnd}"] += 1
+        elif k == "rowshort":
+            agg.cnt["rowshort"] += 1
+        elif k == "rotate":
+            agg.cnt["rotate"] += 1
+    for j in bought_games:
+        agg.cnt[f"boughtgame|{j}"] += 1
+    agg.cnt["games_total"] += 1
+    agg.cnt["rounds_total"] += ROUNDS
+    for r_, t_ in round_turns.items():
+        agg.o(f"rturns|{n}", t_)
+        agg.o(f"rbump|{n}", round_bumps[r_])
+    for seat in range(n):
+        nm = names[seat]
+        for r_ in range(ROUNDS):
+            if (seat, r_) in turns:
+                agg.o(f"pturns|{nm}", turns[(seat, r_)])
+                agg.hist[f"h:pturns|{nm}"][turns[(seat, r_)]] += 1
+            if stacks.get((seat, r_), 0) or (seat, r_) in turns:
+                agg.o(f"stacks|{nm}", stacks.get((seat, r_), 0))
+                agg.o(f"multi|{nm}", float(stacks.get((seat, r_), 0) >= 2))
+    for seat in first_buyer.values():
+        agg.o("firstbuyer", win[seat])
+    # jokers at end, archetypes, combos
+    arch = []
     for i in range(n):
-        agg.cnt[f"pg|{names[i]}"] += 1
+        nm = names[i]
+        pl = s.players[i]
+        tp = {t: tagpts[i][t] for t in TAGS}
+        top_pts = max(tp.values())
+        if top_pts <= 0:
+            lab = "none"
+        else:
+            cands = [t for t in TAGS if tp[t] == top_pts]
+            lab = max(cands, key=lambda t: sum(1 for j in pl.jokers if JOKERS[j]["tag"] == t))
+        arch.append(lab)
+        agg.cnt[f"arch|{nm}|{lab}"] += 1
+        agg.o(f"archwin|{nm}|{lab}", win[i])
+        for j in pl.jokers:
+            agg.o(f"holdwin|{j}", win[i])
+        held = pl.jokers
+        combo = any(sb.is_combo(a_, b_) for ai, a_ in enumerate(held) for b_ in held[ai + 1 :])
+        agg.o(f"combo|{nm}", float(combo))
+        agg.o("combowin" if combo else "nocombowin", win[i])
+        comp = Counter(_pool(pl))
+        syn = any(
+            j in SYNERGY_DICE and comp[SYNERGY_DICE[j][0]] >= SYNERGY_DICE[j][1] for j in held
+        )
+        syn = syn or (any(j in ("big_family", "kinfolk") for j in held) and comp["d6odd"] >= 3)
+        agg.o(f"dsyn|{nm}", float(syn))
+        agg.o("dsynwin" if syn else "nodsynwin", win[i])
+        agg.o(f"jcount|{nm}", len(pl.jokers))
+    if n > 1:
+        labs = [a_ for a_ in arch if a_ != "none"]
+        agg.o("distinct", len(set(labs)))
+        agg.o("allsame", float(len(labs) == n and len(set(labs)) == 1))
+        cs = [_cos(srcs[a_], srcs[b_]) for a_ in range(n) for b_ in range(a_ + 1, n)]
+        agg.o("cos", sum(cs) / len(cs))
     return sc, win
 
 
 def run_chunk(task: tuple) -> tuple:
-    """task = (cfg_id, n, names, opts, g0, g1, seed0). Returns (cfg_id, Agg, rows)."""
-    cid, n, names, opts, g0, g1, seed0 = task
+    """task = (cfg_id, n, names, opts, g0, g1, seed0[, priors]). Returns (cfg_id, Agg, rows)."""
+    cid, n, names, opts, g0, g1, seed0 = task[:7]
+    if len(task) > 7 and task[7]:
+        sb.PRIOR.update(task[7])
     agg = Agg()
     rows = []
     for gi in range(g0, g1):
@@ -226,6 +404,3 @@ def run_chunk(task: tuple) -> tuple:
         sc, win = play(n, nm, opts, sd, gi % HEAVY_EVERY == 0, agg)
         rows.append((cid, gi, sd, "|".join(nm), *sc))
     return cid, agg, rows
-
-
-_ = ROUNDS

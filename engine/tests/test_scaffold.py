@@ -16,15 +16,9 @@ def test_random_bot_picks_legal():
 
 
 def test_registry_has_plan_bots():
-    need = {
-        "random",
-        "greedy",
-        "builder",
-        "rush_pull",
-        "scratcher",
-        "weak_pair",
-        "weak_upper",
-        "weak_chance",
-    }
-    need |= {f"space_{s}" for s in SPEC["spaces"]} | {f"die_{d}" for d in SPEC["dice"]}
+    need = {"random", "greedy", "greedy+", "builder", "drafter", "rush_pull", "scratcher"}
+    need |= {f"arch_{a}" for a in ("small", "kinds", "straights", "upper")}
+    need |= {f"bar_{s}" for s in SPEC["spaces"]} | {"bar_card"}
+    need |= {f"die_{d}" for d in SPEC["dice"] if d != "d6"}
+    need |= {f"gift_{j}" for j in SPEC["jokers"]}
     assert need <= set(BOTS)

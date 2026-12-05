@@ -1,7 +1,7 @@
 """Monte Carlo runner.
 
 Single config:  uv run python -m sim -n 10000 --bots builder,greedy --seed 1 [--opt k=v ...]
-Plan:           uv run python -m sim --plan 001 [--scale 0.1] [--workers 8]
+Plan:           uv run python -m sim --plan 002 [--scale 0.1] [--workers 8]
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ def parse(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--bots", default="random,random", help="comma list, one per seat")
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--out", default="sim/out", help="raw output dir (git-ignored)")
-    p.add_argument("--plan", help="run a plan's sim sweep, e.g. 001")
+    p.add_argument("--plan", help="run a plan's sim sweep, e.g. 002")
     p.add_argument("--scale", type=float, default=1.0, help="games multiplier for --plan")
     p.add_argument("--workers", type=int, default=mp.cpu_count())
     p.add_argument("--opt", action="append", default=[], help="rules option k=v (repeatable)")
@@ -52,7 +52,9 @@ def _opts(items: list[str]) -> dict:
     return out
 
 
-def run_configs(cfgs: list, seed: int, workers: int, outdir: Path | None) -> dict:
+def run_configs(
+    cfgs: list, seed: int, workers: int, outdir: Path | None, priors: dict | None = None, tag=""
+) -> dict:
     from sim.runner import Agg, run_chunk
 
     tasks = []
@@ -60,14 +62,23 @@ def run_configs(cfgs: list, seed: int, workers: int, outdir: Path | None) -> dic
         seed0 = seed + ci * 1_000_003
         for g0 in range(0, c["games"], CHUNK):
             tasks.append(
-                (c["id"], c["n"], c["bots"], c["opts"], g0, min(c["games"], g0 + CHUNK), seed0)
+                (
+                    c["id"],
+                    c["n"],
+                    c["bots"],
+                    c["opts"],
+                    g0,
+                    min(c["games"], g0 + CHUNK),
+                    seed0,
+                    priors,
+                )
             )
     tasks.sort(key=lambda t: -t[1])  # 4p first for load balance
     res = {c["id"]: (c, Agg()) for c in cfgs}
     w = None
     if outdir:
         outdir.mkdir(parents=True, exist_ok=True)
-        fh = open(outdir / "games.csv", "w", newline="")  # noqa: SIM115
+        fh = open(outdir / f"games{tag}.csv", "w", newline="")  # noqa: SIM115
         w = csv.writer(fh)
         w.writerow(["config", "game", "seed", "bots_by_seat", "scores..."])
     t0 = time.time()
@@ -78,21 +89,30 @@ def run_configs(cfgs: list, seed: int, workers: int, outdir: Path | None) -> dic
             if w:
                 w.writerows(rows)
             done += 1
-            if done % 200 == 0:
+            if done % 400 == 0:
                 print(f"  {done}/{len(tasks)} chunks, {time.time() - t0:.0f}s", flush=True)
     if outdir:
         fh.close()
     return res
 
 
+def measure_throughput(games: int = 60) -> float:
+    """games/s on one core, 4p drafter mirror, default rules (no other load on the process)."""
+    from sim.runner import run_chunk
+
+    t0 = time.time()
+    run_chunk(("tp", 4, ["drafter"] * 4, {}, 0, games, 777))
+    return games / (time.time() - t0)
+
+
 def main(argv: list[str] | None = None) -> None:
     a = parse(argv)
     out = Path(a.out)
     if a.plan:
-        from sim.plan import plan_001
-        from sim.report import R, render
+        from sim.plan import plan_002
+        from sim.report import R, calibrate, render
 
-        plans = {"001": plan_001}
+        plans = {"002": plan_002}
         if a.plan not in plans:
             raise SystemExit(f"unknown plan {a.plan}")
         od = out / a.plan
@@ -107,10 +127,20 @@ def main(argv: list[str] | None = None) -> None:
                 f"rules v{RULES_VERSION}: {len(cfgs)} configs, {total} games, {a.workers} workers",
                 flush=True,
             )
-            res = run_configs(cfgs, a.seed, a.workers, od)
+            tp = measure_throughput()
+            print(f"throughput {tp:.1f} games/s/core (4p drafter mirror)", flush=True)
+            st0 = [c for c in cfgs if c["stage"] == 0]
+            st1 = [c for c in cfgs if c["stage"] != 0]
+            res = run_configs(st0, a.seed, a.workers, od, None, "0")
+            priors = calibrate(res)
+            print("calibrated joker values:", priors, flush=True)
+            res.update(run_configs(st1, a.seed, a.workers, od, priors, "1"))
+            res["__priors__"] = ({**priors, "__tp__": tp}, None)
             runtime = time.time() - t0
             od.mkdir(parents=True, exist_ok=True)
             (od / "aggs.pkl").write_bytes(pickle.dumps({**res, "__runtime__": (runtime, None)}))
+        priors = res.pop("__priors__", ({}, None))[0]
+        tp = priors.pop("__tp__", None)
         total = sum(c["games"] for c, _ in res.values())
         meta = {
             "plan": a.plan,
@@ -128,9 +158,16 @@ def main(argv: list[str] | None = None) -> None:
                     "bot list rotated by game index (seats swapped); turn order random at start",
                 ),
                 ("heavy stats", "option counts and max-box check on every 4th game"),
+                ("joker values", "stage 0: plan M3 priors; stage 1+: calibrated (see report)"),
                 ("runtime", f"{runtime:.0f}s on {a.workers} workers"),
+                (
+                    "throughput",
+                    f"{tp:.1f} games/s/core (4p drafter mirror, single process)" if tp else "-",
+                ),
             ],
         }
+        meta["priors"] = priors
+        meta["throughput"] = tp
         md = render(R(res, meta))
         rp = Path("sim/reports") / f"{a.plan}.md"
         rp.parent.mkdir(parents=True, exist_ok=True)

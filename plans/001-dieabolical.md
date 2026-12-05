@@ -1,5 +1,5 @@
 # 001 — Dieabolical: node-and-spoke Yahtzee prototype
-Status: sim-review | Rules: 0.0.0 → 0.1.0 | Date: 2026-12-03
+Status: iterated | Rules: 0.0.0 → 0.1.0 | Date: 2026-12-03
 
 ## Goal
 Model the core node-and-spoke loop statistically; find which parts of the open design space are viable. Not a full solution to every open area.
@@ -156,6 +156,7 @@ Engine: implement 0.1.0 per README + `spec/game.yaml`. Every `options` key is a 
   - (4) Balatro path for weak hands → per-die level growth weighted to weak categories, unlockable Pair/Two Pair, more extra boxes for weak categories, weak_* probes → M6, A13.
 - 2026-12-03 user: placement default = share, sim (A16) decides · turn-order space affects next round only · turn-order space gives nothing else. All match designer defaults.
 - 2026-12-03 user: plan approved → sim.
+- 2026-12-04 user, sim review → **iterate to 002**. Changes 1 (bump + turn_order), 2 (Chance fix), 8 (rulings), 9 (sim fixes) agreed. 6 (drop d8/d12), 7 (remove_die + chip) ok for now. 3 → flat12, pull_max 7. 5 → kickers = highest unused, choose count. 4 → replaced by a joker shop (see 002).
 
 ## Results
 Source `sim/reports/001.md` (374k games, seed 1). Bots are untuned heuristics. Read the probe verdicts in that light.
