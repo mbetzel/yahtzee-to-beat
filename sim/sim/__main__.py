@@ -1,7 +1,7 @@
 """Monte Carlo runner.
 
 Single config:  uv run python -m sim -n 10000 --bots builder,greedy --seed 1 [--opt k=v ...]
-Plan:           uv run python -m sim --plan 002 [--scale 0.1] [--workers 8]
+Plan:           uv run python -m sim --plan 003 [--scale 0.1] [--workers 8]
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ from engine import RULES_VERSION
 from engine.bots import BOTS
 
 CHUNK = 40
+BUDGET_S = 42 * 60  # plan 003: scale stage 1 if the projected run exceeds this
 
 
 def parse(argv: list[str] | None = None) -> argparse.Namespace:
@@ -25,7 +26,7 @@ def parse(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--bots", default="random,random", help="comma list, one per seat")
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--out", default="sim/out", help="raw output dir (git-ignored)")
-    p.add_argument("--plan", help="run a plan's sim sweep, e.g. 002")
+    p.add_argument("--plan", help="run a plan's sim sweep, e.g. 003")
     p.add_argument("--scale", type=float, default=1.0, help="games multiplier for --plan")
     p.add_argument("--workers", type=int, default=mp.cpu_count())
     p.add_argument("--opt", action="append", default=[], help="rules option k=v (repeatable)")
@@ -109,17 +110,19 @@ def main(argv: list[str] | None = None) -> None:
     a = parse(argv)
     out = Path(a.out)
     if a.plan:
-        from sim.plan import plan_002
+        from sim.plan import plan_003, rescale
         from sim.report import R, calibrate, render
 
-        plans = {"002": plan_002}
+        plans = {"003": plan_003}
         if a.plan not in plans:
             raise SystemExit(f"unknown plan {a.plan}")
         od = out / a.plan
         t0 = time.time()
+        extra: dict = {}
         if a.report_only:
             res = pickle.loads((od / "aggs.pkl").read_bytes())
             runtime = res.pop("__runtime__")[0]
+            extra = res.pop("__extra__", ({}, None))[0]
         else:
             cfgs = plans[a.plan](a.scale)
             total = sum(c["games"] for c in cfgs)
@@ -132,13 +135,40 @@ def main(argv: list[str] | None = None) -> None:
             st0 = [c for c in cfgs if c["stage"] == 0]
             st1 = [c for c in cfgs if c["stage"] != 0]
             res = run_configs(st0, a.seed, a.workers, od, None, "0")
+            t_s0 = time.time() - t0
+            g0 = sum(c["games"] for c in st0)
+            # budget rule: project stage 1 at the stage-0 rate per player-game (a game costs about
+            # its player count); if the total would exceed BUDGET_S scale stage 1 by up to 0.6x
+            # (per-config floors apply)
+            u0 = sum(c["games"] * c["n"] for c in st0)
+            u1 = sum(c["games"] * c["n"] for c in st1)
+            proj = t_s0 + u1 * t_s0 / max(1, u0)
+            factor = 1.0
+            if proj > BUDGET_S:
+                factor = min(1.0, max(0.6, (BUDGET_S - t_s0) / max(1.0, proj - t_s0)))
+                st1 = rescale(st1, factor)
+            print(
+                f"stage 0: {g0} games in {t_s0:.0f}s; projected total {proj:.0f}s; "
+                f"stage-1 scale {factor:.2f} ({sum(c['games'] for c in st1)} games)",
+                flush=True,
+            )
             priors = calibrate(res)
             print("calibrated joker values:", priors, flush=True)
+            t1 = time.time()
             res.update(run_configs(st1, a.seed, a.workers, od, priors, "1"))
+            extra = {
+                "stage0_s": t_s0,
+                "stage1_s": time.time() - t1,
+                "projected_s": proj,
+                "scale1": factor,
+                "games0": g0,
+            }
             res["__priors__"] = ({**priors, "__tp__": tp}, None)
             runtime = time.time() - t0
             od.mkdir(parents=True, exist_ok=True)
-            (od / "aggs.pkl").write_bytes(pickle.dumps({**res, "__runtime__": (runtime, None)}))
+            (od / "aggs.pkl").write_bytes(
+                pickle.dumps({**res, "__runtime__": (runtime, None), "__extra__": (extra, None)})
+            )
         priors = res.pop("__priors__", ({}, None))[0]
         tp = priors.pop("__tp__", None)
         total = sum(c["games"] for c, _ in res.values())
@@ -158,16 +188,25 @@ def main(argv: list[str] | None = None) -> None:
                     "bot list rotated by game index (seats swapped); turn order random at start",
                 ),
                 ("heavy stats", "option counts and max-box check on every 4th game"),
-                ("joker values", "stage 0: plan M3 priors; stage 1+: calibrated (see report)"),
+                ("joker values", "stage 0: plan M2 priors, v_pull 6.2; stage 1: calibrated"),
                 ("runtime", f"{runtime:.0f}s on {a.workers} workers"),
                 (
                     "throughput",
                     f"{tp:.1f} games/s/core (4p drafter mirror, single process)" if tp else "-",
                 ),
+                (
+                    "budget rule",
+                    f"stage 0 {extra.get('stage0_s', 0):.0f}s; projected total "
+                    f"{extra.get('projected_s', 0):.0f}s vs {BUDGET_S}s; stage-1 scale "
+                    f"{extra.get('scale1', 1.0):.2f}",
+                ),
             ],
         }
         meta["priors"] = priors
         meta["throughput"] = tp
+        meta["runtime"] = runtime
+        meta["workers"] = a.workers
+        meta["extra"] = extra
         md = render(R(res, meta))
         rp = Path("sim/reports") / f"{a.plan}.md"
         rp.parent.mkdir(parents=True, exist_ok=True)

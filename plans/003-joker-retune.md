@@ -1,5 +1,5 @@
 # 003 — Dieabolical: joker retune, Pull, board cleanup
-Status: approved | Rules: 0.2.0 → 0.3.0 | Date: 2026-12-05
+Status: sim | Rules: 0.2.0 → 0.3.0 | Date: 2026-12-05
 
 ## Goal
 Fix the 002 balance problems: overtuned weak-hand jokers, Pull as the master stat, the scratch exploit (now a joker ability), and the dead Turn order and Keep spaces. Measure whether jokers_only should become the main board and whether variant dice earn their component cost.
@@ -205,5 +205,44 @@ Budget ≈23 min at 002 throughput (45 min cap ≈ 660k; 1.9× headroom). The si
 - 2026-12-05 designer (propose, scratch revision): variant A drafted (no voluntary scratch; forced zero keeps no dice; new Scrapper joker, uncommon 9, keep all). B, plus2, all swept; `scrapper_keep` 3 swept; C12–C16, M3, A11, A15, A37, A38 updated; budget 323k → 340k games.
 
 ## Results
+Full report: `sim/reports/003.md` (rules 0.3.0, seed 1, 145 configs / 340,000 games, 17.3 min on 8 workers; budget rule did not scale stage 1). Raw output `sim/out/003/` (ignored). Mechanical comparison against §Model "Pass if"; no interpretation.
+
+| id | measured (2p / 4p unless noted) | pass |
+|---|---|---|
+| A1 / A1b | drafter vs greedy+ 68.1%; board contribution 40.2% / 37.1% | meets / meets |
+| A2 | Action die 66.7% / 66.0%; box != max-points box (2p) 11.6% | meets / misses |
+| A3 | pick rates all 5-40% (Cash in 29% / 32%). Ablation 2p spaces: card +11.6, Upgrade Pull +22.6, Cash in +3.1, Face chip +2.2, Add die -1.0, Remove die +1.3pp. jokers_only: card +17.9, Cash in +3.3, Face chip +9.4pp | picks meets; spaces ablation misses (Add, Remove); jokers_only meets |
+| A4 / A35 | flat14: Pull pick 9.0% / 8.2%, rush 49.9% / 25.0%; first acquisition = Pull 20.1% / 19.3%; at max r13 19.7% / 18.2%. flat16, escalate, flat12 (ref) also inside every band (report table) | all meet; default by the plan rule = **flat14** |
+| A5 / A6 / A7 / A8 | 100% / 100%; seats 50/50 and 25.1/25.6/24.3/24.9%; P(leader r7) 58.4% / 37.1% vs action_off 71.5% / 53.0%; bumped 15.1% (4p) | meets |
+| A9b | J: consumables / card buys 38.1% / 41.0%, Pull r13 5.29 / 5.34. J0: 13.8% / 20.9%, 5.35 / 5.48 | misses (Pull r13) |
+| A10 | dice p95 14; stock-outs d6hi 9.6, d6mid 4.6, d6even 3.6, d6odd 10.2%; chips p95 8 (4p) | misses (d6odd) |
+| A11 | scratcher_gift vs builder: keep all +70.6, keep 3 +24.0; plus1 / plus2 scratcher win 2.5% / 17.7% (2p), 4.8% (plus2 4p) | keep 3 meets (all misses); plus1, plus2 meet |
+| A12 | legal boxes p50 3; kickers 0-4; jokers changing a decision p50 0; turns per player-round 1.40 / 1.44, p90 2; 4p turns per round 4.0; re-joins 0.41 | meets |
+| A13 | arch_small 58.5% / 35.3% | meets / misses |
+| A14 | merged 2p -0.5 / +0.5, 4p -0.2 / -0.3pp; separate 2p -2.0 / +2.0, 4p +1.4 / -0.1pp | meets |
+| A36 | merged Cash in ablation +3.1pp, no space <= -2pp; separate bar_turn_order -1.8pp (002: -3.8pp) | meets / trap not shown |
+| A15 | gift delta (builder): common mean +11.2, uncommon +16.9. Outside band: second_wind +10.1, wild_ones +1.3, deep_pockets +30.3, odd_job +20.3, low_ball +5.0, twin_triples +4.4, scrapper +0.8. gift_pull +73.0 (v_pull 5.61). Scrapper keep 3 +1.2 (builder), +24.0 (scratcher_gift); `scrapper_keep` by the mechanical rule = 3 | misses |
+| A16 | outside 10-85% / 5%: wild_ones (0.2%, 0.2%), deep_pockets (89%, 52%), scrapper (0%, 0%) | misses |
+| A17 | max end-holder edge huge_straight +8.9pp | meets |
+| A18 / A19 | entropy 0.981 / 0.985, shares 17-30%, none 7% / 8%; win by intent archetype 44-57% (2p), 24-28% (4p) | meets |
+| A20 | kinds / straights / upper vs drafter 50.7 / 49.0 / 66.7% (2p), 27.7 / 22.2 / 44.5% (4p) | misses |
+| A21 / A22 / A23 | distinct 2.82, all-same 0.1% (4p), 14.5% vs chance 22.9% (2p); cosine 0.794 / 0.812 vs jokers=off 0.882 / 0.877; combo 71.6% / 50.5%, edge +5.8 / +6.1pp | meets |
+| A24 | card pick 17.6% / 14.8%; jokers per player-game 3.05 / 2.56; P(win given most jokers r7) 55.5% / 29.0% | 2p meets; 4p misses (pick, jokers) |
+| A26 | snipe 4.3% / 14.4%, first-buyer edge +1.8 / +1.8pp | misses |
+| A27 (shared, ref) | buyers with nothing 1.7%, rows short 0% | misses (<2%) |
+| A28 | rows passed (of 35): S 28, S-shared 27, J 27, S0 22, S2 27, J0 27. J vs S: J 27 < S 28; required rows missed none; A9b misses -> J < S. J0 vs S0: 27 vs 22, A9b misses -> J0 < S0 | J < S |
+| A29-A32 | stacks 1.40 / 1.44, >=2 stacks 31.9 / 31.7%; dice per stack 1.59 / 1.65, single 66.0 / 63.2%; filler 0.6 / 1.6%; targets >=2: 69.8% / 79.9% (S0: 24.3% / 67.2%) | A32 2p misses, rest meet |
+| A34 | S0 vs S: entropy +0.007 / +0.001, cosine +0.005 / +0.003, distinct +0.01 / 0.00, all-same -0.8 / -0.1pp, but arch_small 64.1% / 43.3% outside A13 -> misses. S2 vs S meets. J0 vs J: all deltas inside, arch_small 4p 37.0% -> misses | misses on the S board |
+| A37 | score delta vs plus2: joker -0.2 / -0.6, plus1 -0.2 / -1.3; A2 66-69%; forced zeros per player-game 0.26 / 0.30 (joker) | meets |
+| A38 | joker misses (Scrapper A15, A16), plus1 misses, plus2 meets; first passing in order = plus2 | mechanical |
+| A25 | 17.3 min on 8 workers | meets |
+
+004 matrix cell (A28 x A34): **spaces board, 4 variant types**.
+Notes for the designer (facts): bots rarely use Scrapper voluntarily (0.17 voluntary scratches per game, gift_scrapper Δ +0.8), so its calibrated V sits at the floor (2.0) and drafters never buy it; the same holds for Wild Ones (+1.3). `scratcher_gift` is the only probe that exploits it. Stage-0 to stage-1 mirror scores moved by <= 1.0 point.
 
 ## Build notes
+- Engine 0.3.0: `engine/engine/game.py` rewritten for the 0.3.0 options (deleted: purchase / bump shop, Keep, `extra_spaces`, `space_slots`, `turn_order_effect`, `jokers_only_row`, `purchase_pay`, `shop_refill`, `jokers_max`, `start_joker`, `price_scale`, rare tier). New: merged Cash in (points, then seat picks), `pull_discount`, `pull_max` (Deep Pockets), `add_per_action_dice`, `scratch_rules` + Scrapper, Long Arms consumable with `cost: pull`, escalate pricing (`Player.upgrades`), `face_chip_gain`, `dice_set`. `new_game(..., draft=False)` skips the start draft; `gifts={seat: joker | "pull"}`.
+- Scratch action is `("scratch", box, keep_idxs)`; the web server must send the keep tuple (empty tuple for a forced zero).
+- Bots: `engine/engine/bots/scripted.py` (Pull value v_pull x rounds left; drafter archetype lock; `scratcher_gift`, `gift_pull`, `GIFTS` map). Sim: `sim/sim/{plan,runner,report,__main__}.py` (`--plan 003`; stage-1 budget rule; `--report-only`).
+- Tests: `engine/tests/test_rules.py` rewritten (200 tests incl. every bot on both boards); `make py-check` passes.
+- Implementation rulings listed in `sim/reports/003.md`.
