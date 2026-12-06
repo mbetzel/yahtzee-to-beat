@@ -1,5 +1,5 @@
 # 004 — Dieabolical: bot recalibration, Deep Pockets / Wild Ones / Scrapper
-Status: propose | Rules: 0.3.0 → 0.4.0 | Date: 2026-12-06
+Status: approved | Rules: 0.3.0 → 0.4.0 | Date: 2026-12-06
 
 ## Goal
 Recalibrate the bots' scoring weights so the main drafter is the strongest bot, then re-measure the 0.3.0 board and fix the remaining joker outliers (Deep Pockets must-buy, Wild Ones dead, Scrapper unjudged). Settle the variant dice.
@@ -163,6 +163,8 @@ Recommendation first. Asked at the proposal gate.
 ## Decisions
 - 2026-12-06 user: iterate from 003 with Q1 (a), Q2 (a), Q3 (a) (see plan 003 §Decisions).
 - 2026-12-06 designer (propose): plan drafted; 0.4.0 drafted in README and spec with the user's answers and the recommended seeds (1, 3, 4, 6–10). Designer additions: ladder upper mode `par`, ADD_V ladder includes 0, A1 greedy+ redefinition, archetype bots without scoring deltas (C3), A41–A46, Scrapper + Deep Pockets combo probe, `pull_min_bid` 16 contingency, A34 decision rule with relative guards and scorecard rows.
+
+- 2026-12-06 user (proposal gate): approved. Q1 a (all seeds as drafted), Q2 a (Deep Pockets uncommon 9, d3; sweep order 3 → 2 → 4), Q3 a (strict A34 rule), Q4 a (archetypes drop scoring tweaks; 003 versions as references).
 
 ## Results
 
