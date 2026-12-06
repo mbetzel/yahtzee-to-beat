@@ -20,5 +20,5 @@ def test_registry_has_plan_bots():
     need |= {f"arch_{a}" for a in ("small", "kinds", "straights", "upper")}
     need |= {f"bar_{s}" for s in SPEC["spaces"]} | {"bar_card"}
     need |= {f"die_{d}" for d in SPEC["dice"] if d != "d6"}
-    need |= {f"gift_{j}" for j in SPEC["jokers"]}
+    need |= {f"gift_{j}" for j in SPEC["jokers"]} | {"gift_pull", "scratcher_gift"}
     assert need <= set(BOTS)
