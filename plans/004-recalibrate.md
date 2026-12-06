@@ -1,5 +1,5 @@
 # 004 — Dieabolical: bot recalibration, Deep Pockets / Wild Ones / Scrapper
-Status: approved | Rules: 0.3.0 → 0.4.0 | Date: 2026-12-06
+Status: sim | Rules: 0.3.0 → 0.4.0 | Date: 2026-12-06
 
 ## Goal
 Recalibrate the bots' scoring weights so the main drafter is the strongest bot, then re-measure the 0.3.0 board and fix the remaining joker outliers (Deep Pockets must-buy, Wild Ones dead, Scrapper unjudged). Settle the variant dice.

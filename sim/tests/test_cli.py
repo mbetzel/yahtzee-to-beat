@@ -39,22 +39,62 @@ def test_run_chunk_gift_and_cards():
     )
 
 
-def test_plan_003_configs_valid():
+def test_plan_004_configs_valid():
     from engine.game import make_config
-    from sim.plan import plan_003, rescale
+    from sim import plan as pl
 
-    cfgs = plan_003(0.01)
-    assert len({c["id"] for c in cfgs}) == len(cfgs)
-    for c in cfgs:
-        make_config(c["n"], **c["opts"])
-        assert len(c["bots"]) == c["n"]
-    full = plan_003(1.0)
-    assert len(full) == 145 and sum(c["games"] for c in full) == 340_000
-    assert {c["stage"] for c in full} == {0, 1}
-    st1 = [c for c in full if c["stage"] == 1]
-    sc = {c["id"]: c["games"] for c in rescale(st1, 0.6)}
-    assert sc["abl/spaces/bar_cash_in/2p"] == 4000 and sc["pull/rush/flat14/2p"] == 3000
+    top = pl.RUNGS[:4]
+    steps = {
+        "0a": (pl.step_0a(1.0), 32, 96_000),
+        "0b": (pl.step_0b(top, 1.0), 8, 28_000),
+        "0c": (pl.step_0c(1.0), 6, 15_000),
+        "0de": (pl.step_0de(1.0), 28, 64_000),
+        "1": (pl.stage_1(1.0), 78, 188_000),
+        "c16": (pl.contingency(1.0), 4, 10_000),
+    }
+    seen: set = set()
+    for name, (cfgs, n_cfg, n_games) in steps.items():
+        assert len(cfgs) == n_cfg and sum(c["games"] for c in cfgs) == n_games, name
+        for c in cfgs:
+            assert c["id"] not in seen
+            seen.add(c["id"])
+            make_config(c["n"], **c["opts"])
+            assert len(c["bots"]) == c["n"]
+    assert {c["stage"] for c in steps["0a"][0]} == {0}
+    assert {c["stage"] for c in steps["1"][0]} == {1}
+    sc = {c["id"]: c["games"] for c in pl.rescale(pl.stage_1(1.0), 0.6)}
+    assert sc["abl/spaces/bar_cash_in/2p"] == 4000 and sc["pull/rush/14/2p"] == 3000
     assert sc["core/drafter/2p"] == 3000 and sc["abl/spaces/bar_cash_in/4p"] == 2000
+
+
+def test_stage0_selection_rules():
+    from sim import orchestrate as orc
+    from sim import plan as pl
+    from sim.runner import Agg
+
+    top = [(1.6, 3.0, 24), (1.0, 3.0, 16), (1.3, 0.0, 16), (2.0, 0.0, 16)]
+    res: dict = {}
+
+    def put(cid, bot, w):
+        a = Agg()
+        for i in range(100):
+            a.o(f"win|{bot}", 1.0 if i < w else 0.0)
+        res[cid] = ({}, a)
+
+    for rg, w2, w4 in zip(top, (62, 61, 60, 59), (30, 28, 24, 31), strict=True):
+        nm = pl.rung_name(rg)
+        put(f"conf/{nm}/2p", nm, w2)
+        put(f"conf/{nm}/4p", nm, w4)
+    pick, _ = orc.choose_confirmed(res, top)
+    assert pick == (1.0, 3.0, 16)  # within 1.5pp of the best, fewer non-003 weights (1 vs 2)
+    assert pl.n_changed((1.0, 0.0, 16)) == 0 and pl.n_changed((1.6, 3.0, 24)) == 3
+    for v, w2 in zip(pl.ADDVS, (50, 53, 51), strict=True):
+        put(f"addv/{v}/2p", f"addv{v}", w2)
+        put(f"addv/{v}/4p", f"addv{v}", 25)
+    assert orc.choose_add_v(res)[0] == 3.0
+    for v, w2 in zip(pl.ADDVS, (50, 51, 49), strict=True):
+        put(f"addv/{v}/2p", f"addv{v}", w2)
+    assert orc.choose_add_v(res)[0] == 9.0  # best < 51.5%: stay at 9
 
 
 def test_calibrate_clips_and_scales():
