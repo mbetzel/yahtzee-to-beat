@@ -63,9 +63,15 @@ categories:
   twin_triples:   {section: joker, pattern: {kind: [3, 3]}, commit: pattern, score: 45, boxes: joker}
   huge_straight:  {section: joker, pattern: {run: 6},       commit: pattern, score: 50, boxes: joker}
 upper_bonus: {threshold: 63, points: 35}   # total of the six upper boxes after jokers
-# score 0 in any open box, commit nothing; keep up to action_max rolled dice (player's choice) as Action dice,
-# the rest -> Staging. action_max from options.scratch_action_max (2 | 0 | all).
-scratch: {score: 0, commit: none, action_max: 2}
+# scratch = write 0 in an open box, commit nothing; up to action_max rolled dice (player's choice) stay Action dice,
+# the rest -> Staging. voluntary: false = only when no open box can score (forced zero).
+scratch: {score: 0, commit: none}
+# options.scratch_rule. base = every player; scrapper = holder of jokers.scrapper (null = Scrapper not in the deck).
+scratch_rules:
+  joker: {base: {voluntary: false, action_max: 0}, scrapper: {voluntary: true, action_max: keep}}   # keep = options.scrapper_keep
+  plus1: {base: {voluntary: true, action_max: 1}, scrapper: {voluntary: true, action_max: 2}}      # variant B
+  plus2: {base: {voluntary: true, action_max: 2}, scrapper: null}                                  # Q3 a draft
+  all:   {base: {voluntary: true, action_max: all}, scrapper: null}                                # 0.2.0 reference
 score_sheet: {joker_rows: 4}               # blank rows for filled joker boxes (Long Run's 2nd LS uses one)
 
 # Joker shop. Default options.shop_mode = cards: each face-up row card is its own bump space.
@@ -109,17 +115,17 @@ jokers:
   straight_shooter: {name: Straight Shooter, tier: uncommon, cost:  9, tag: straights, effect: {add: {cats: [small_straight, large_straight, huge_straight], pts: 10}}}   # was common 5
   huge_straight:    {name: Huge Straight,    tier: common,   cost:  5, tag: straights, effect: {boxes: {huge_straight: 1}}}
   long_run:         {name: Long Run,         tier: common,   cost:  5, tag: straights, effect: {boxes: {large_straight: 1}}}             # was uncommon 9
+  scrapper:         {name: Scrapper,         tier: uncommon, cost:  9, tag: flex,      effect: {scratch: scrapper}}   # new; see scratch_rules
 
 # Central board (options.board = spaces). shared: one stack per player, never bumped.
 # Others: one stack total, bump on strictly higher bid. slots = separate copies by player count (hold at most one copy).
-# when: always | dice (options.dice_set != none) | scout (options.third_space = scout) | seat_separate (options.seat_space in separate, chip)
+# when: always | dice (options.dice_set != none) | seat_separate (options.seat_space = separate)
 spaces:
   cash_in:      {when: always, effect: [points_half_bid, choose_seat], shared: true, min_bid: 0}   # seat pick per options.seat_space; occupants pick seats high bid first
   add_die:      {when: dice, effect: gain_die, to: next, min_bid: 0, slots: {1: 1, 2: 1, 3: 2, 4: 2}}
   face_chip:    {when: always, effect: gain_chip, min_bid: 0, slots: {1: 1, 2: 1, 3: 2, 4: 2}}   # chips per options.face_chip_gain
   remove_die:   {when: dice, effect: remove_own_die_then_chip, min_bid: 0}   # owner picks any Staging die after Return; pool >= limits.pool_min; +1 chip
   upgrade_pull: {when: always, effect: pull_plus_1}                          # min bid from options.pull_cost; deep_pockets -4
-  scout:        {when: scout, effect: scout, look: 3, min_bid: 0}            # after the row refresh: look at the top 3 of the deck, replace any row cards with them; rest to deck bottom
   turn_order:   {when: seat_separate, effect: choose_seat, shared: true, min_bid: 0}   # 0.2.0 separate space (sweep only)
   # shop row cards: each face-up card is a space (shop.card_min_bid); shop_mode = shared replaces them with one shared `shop` space (shop.shared)
 
@@ -139,12 +145,13 @@ jokers_only:
     long_arms_1: {name: Long Arms,     cost: pull, effect: {pull: 1}}   # was a slotted rare joker (cost 12); cost = Upgrade Pull min bid (options.pull_cost, deep_pockets -4)
     long_arms_2: {name: Long Arms,     cost: pull, effect: {pull: 1}}
 
-# Upgrade Pull min bid. escalate: base + step x upgrades you already bought (12, 16, 20). deep_pockets: -4.
+# Upgrade Pull min bid (also Long Arms cost). escalate: base + step x upgrades you already bought (12, 16, 20). deep_pockets: -4.
+# Plan 003 default = first of flat14 -> flat16 -> escalate passing A4 + A35; flat12 (0.2.0) is a reference only.
 pull_cost:
-  flat12:   {min_bid: 12}
   flat14:   {min_bid: 14}
   flat16:   {min_bid: 16}
   escalate: {min_bid: 12, step: 4}
+  flat12:   {min_bid: 12}    # 0.2.0 reference only
   none:     {min_bid: 0}     # baseline only
 
 placement:
@@ -157,16 +164,15 @@ placement:
 
 # Rules options. First value = rules default; remaining values are sim sweep only.
 # Fixed in 0.3.0 (0.2.0 sweeps closed): space slots scaled, seat pick = choose, jokers_only row n+2,
-# jokers_max by player count, start draft, no price scaling, no purchase / bump shop, no Keep.
+# jokers_max by player count, start draft, no price scaling, no purchase / bump shop, no third space (Keep cut, no Scout).
 options:
-  board:              [spaces, jokers_only]     # jokers_only = user variant (see jokers_only)
-  shop_mode:          [cards, shared]           # spaces board. shared = 0.2.0 shared Shop space (Q1 alternative)
-  pull_cost:          [flat12, flat14, flat16, escalate, none]   # none = baseline only
-  pull_uses_slot:     ["off", "on"]             # on: each Pull level above setup.pull uses one joker slot (anti-funnel probe)
-  seat_space:         [merged, separate, chip, rotate]   # merged = Cash in also picks seats | separate = 0.2.0 turn_order + cash_in | chip = separate, turn_order also +1 chip | rotate = no seat pick, first seat passes left each round
-  third_space:        [scout, none]
+  board:              [spaces, jokers_only]     # jokers_only = user variant (see jokers_only); becomes the default in 004 if plan 003 A28 shows J >= S
+  shop_mode:          [cards, shared]           # spaces board. shared = 0.2.0 shared Shop space (reference sweep only)
+  pull_cost:          [flat14, flat16, escalate, flat12, none]   # see pull_cost; none = baseline only
+  seat_space:         [merged, separate]        # merged = Cash in also picks seats | separate = 0.2.0 turn_order + cash_in (reference)
   face_chip_gain:     [1, 2]
-  scratch_action_max: [2, 0, all]               # all = 0.2.0
+  scratch_rule:       [joker, plus1, plus2, all]   # see scratch_rules
+  scrapper_keep:      [all, 3]                  # Scrapper's action_max under scratch_rule = joker
   dice_set:           [four, none, two]         # see dice_sets
   jokers:             ["on", "off"]             # off = no shop row, no starting joker (baseline)
   action_phase:       ["on", "off"]             # off = no Action board at all (baseline)
@@ -174,8 +180,8 @@ options:
 components:
   d6_per_player: 10
   supply: {d6: 8, d6hi: 6, d6mid: 6, d6even: 6, d6odd: 6, chips: 12}   # hard caps; variants = pre-made dice (no in-play stickering); only dice_set types used
-  jokers: 18                           # poker cards, one per jokers entry
-  boards: {central: 1, player: 4}      # central: cash_in, add_die, face_chip, remove_die, upgrade_pull, scout + 3 row slots / jokers_only: cash_in, face_chip + 6 row slots
+  jokers: 19                           # poker cards, one per jokers entry (Scrapper out under scratch_rule plus2 / all)
+  boards: {central: 1, player: 4}      # central: cash_in, add_die, face_chip, remove_die, upgrade_pull + 3 row slots / jokers_only: cash_in, face_chip + 6 row slots
   consumable_cards: 8                  # jokers_only only (4 gain + 2 Trim + 2 Long Arms)
   score_pad: 1
 engine:

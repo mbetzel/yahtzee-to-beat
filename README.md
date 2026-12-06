@@ -12,7 +12,7 @@ Competitive Yahtzee where every die you roll has one of two jobs. Dice you **com
 
 ## Components
 - Per player: 10 d6 (`components.d6_per_player`), player board (Current and Next columns, Pull track, joker area), score sheet column.
-- Shared: central Action board with 6 spaces (Cash in, Add a die, Face chip, Remove a die, Upgrade Pull, Scout; Add a die and Face chip have a second slot at 3–4 players) and a shop row of 3 card slots (`shop.row`); 18 joker cards (`jokers`); supply of pre-made variant d6 (`dice`: high, mid, even, odd faces; `components.supply`); face chips.
+- Shared: central Action board with 5 spaces (Cash in, Add a die, Face chip, Remove a die, Upgrade Pull; Add a die and Face chip have a second slot at 3–4 players) and a shop row of 3 card slots (`shop.row`); 19 joker cards (`jokers`); supply of pre-made variant d6 (`dice`: high, mid, even, odd faces; `components.supply`); face chips.
 
 ## Setup
 1. Each player: 5 d6 in **Current**, 5 d6 in **Next**, Pull marker at `setup.pull` (5). Random seat order.
@@ -24,8 +24,8 @@ Competitive Yahtzee where every die you roll has one of two jobs. Dice you **com
 1. **Pull.** Take dice from your Current up to your Pull limit; you choose which. If Current empties before you finish, move all of Next into Current and keep pulling. If you run out of dice, roll what you have.
 2. **Roll** Yahtzee-style: up to `rolls_per_turn` rolls, holding any dice between rolls.
 3. **Chips (optional).** Spend any face chips: each changes one die's value by +1 or −1, never outside that die's printed range (lowest to highest face).
-4. **Score.** Fill exactly one open box (see Scoring) and commit the dice it uses. Committed dice go to Staging. All other rolled dice are your **Action dice**.
-   **Scratch** instead: score 0 in any open box and commit nothing. Keep up to `scratch.action_max` (2) of your rolled dice as Action dice (your choice); the rest go to Staging.
+4. **Score.** Fill exactly one open box that your dice can score (see Scoring) and commit the dice it uses. Committed dice go to Staging. All other rolled dice are your **Action dice**.
+   **Scratch** (write 0 in an open box, commit nothing) only if no open box can score. Then all your rolled dice go to Staging: you have no Action dice this round. The **Scrapper** joker changes this (`scratch_rules`).
 
 ### 2. Action — in turn order, several laps
 Your Action dice start in your hand. Go around in turn order. On your turn, do **one**:
@@ -42,8 +42,7 @@ Players who have passed or have no dice in hand are skipped. The phase ends when
 | Add a die | Take one die type from the supply (plain d6 or a variant in `dice`); put it in your Next. A type is gone when its supply runs out. |
 | Face chip | Gain 1 chip (hold at most `limits.chips_max`). |
 | Remove a die | After Return, remove any one of your Staging dice (Current or Next) to the supply, then gain 1 chip. You must keep at least `limits.pool_min` dice. |
-| Upgrade Pull | Pull limit +1 (max `limits.pull_max`). Needs a bid of at least `pull_cost` (12). |
-| **Scout** | At Return, after the shop row is refreshed: look at the top 3 cards of the deck. You may replace any row cards with any of them (replaced row cards are discarded; new cards enter at the right end). Put the rest on the bottom of the deck in any order. |
+| Upgrade Pull | Pull limit +1 (max `limits.pull_max`). Needs a bid of at least `pull_cost` (14). |
 | **Shop row cards** | Each face-up joker in the row is its own space. To place on a card, your bid must be at least its cost (and higher than any bid already there). |
 
 ### 3. Return
@@ -51,7 +50,6 @@ Players who have passed or have no dice in hand are skipped. The phase ends when
 2. Every player's Action dice go to Staging. Then resolve Remove a die.
    **Staging rule (all returning dice):** put them in **Next**. Whenever Current is empty, move all of Next into Current. (Next only moves to Current during a Pull or right after Return.)
 3. **Shop refresh:** fill empty row slots from the deck. If nobody took a card this round, discard the oldest (leftmost) card and reveal a new one. If the deck is empty, shuffle the discards to form a new deck; if there are still not enough cards, leave the slots empty.
-4. **Scout** resolves.
 
 ## Jokers
 - Every joker is unique (one copy). Jokers you hold are face up; their effects apply only to you.
@@ -80,10 +78,11 @@ Players who have passed or have no dice in hand are skipped. The phase ends when
 | Straight Shooter | uncommon | +10 to Small, Large and Huge Straight. |
 | Huge Straight | common | Adds a **Huge Straight** box: 1-2-3-4-5-6; score 50. |
 | Long Run | common | Adds a second Large Straight box. |
+| Scrapper | uncommon | You may scratch even when a box could score. Whenever you scratch, all your rolled dice become Action dice. |
 
 ## Scoring
 Categories: `categories`. Each round, fill one open box. Boxes left empty at game end score 0.
-- **Upper (Ones–Sixes):** commit every die showing that number; score count × number. If you have no matching dice, you must scratch instead.
+- **Upper (Ones–Sixes):** commit every die showing that number; score count × number. If you have no matching dice, you can't choose that box.
 - **3 / 4 of a Kind, Chance:** commit the pattern (Chance: any 1 die of your choice) plus **kickers**: your highest other dice. You choose how many kickers, up to `limits.commit_max_sum` dice in total. Score the sum of committed dice. Kickers you don't commit become Action dice, so each pip is either points or bid.
 - **Full House (3+2), Small Straight (4 in a row), Large Straight (5 in a row), Yahtzee (5+ alike), joker boxes:** commit exactly the pattern dice (Yahtzee, Six and Seven of a Kind: all matching dice); score per `categories`.
 - **Six / Seven of a Kind** = 6+ / 7+ alike. **Twin Triples** needs two different values: 2-2-2-5-5-5 counts, 4-4-4-4-4-4 does not. A roll of 6 alike may fill Yahtzee or Six of a Kind (your choice).
@@ -104,12 +103,12 @@ After round `rounds`, total all boxes + bonus. Highest total wins; ties share th
 Same rules, no contest on the Action board. Beat your best score.
 
 ## Variant: Jokers-only board
-(`board` = jokers_only; user variant.) The board is the shop row plus Cash in and Face chip. There are no Add a die, Remove a die, Upgrade Pull or Scout spaces; those effects come from cards (`jokers_only`).
+(`board` = jokers_only; user variant.) The board is the shop row plus Cash in and Face chip. There are no Add a die, Remove a die or Upgrade Pull spaces; those effects come from cards (`jokers_only`).
 - The shop row has players + 2 cards (`jokers_only.row`). Each card is its own space, as above.
 - **Consumables** are shuffled into the deck: Gain High / Mid / Even / Odd Die, Trim ×2 (remove one of your dice, gain 1 chip) and **Long Arms** ×2 (Pull +1, up to your Pull max; costs the same as Upgrade Pull). A consumable resolves when you take it and is then discarded, so it never uses a joker slot and can come back after a reshuffle.
 
 ## Sim comparisons (not rules)
-`options` in `spec/game.yaml` lists the alternatives being simulated: the 0.2.0 shared Shop space (`shop_mode`), Pull costs 14 / 16 / escalating and a Pull-uses-a-joker-slot rule (`pull_cost`, `pull_uses_slot`), separate Turn order / chip-on-Turn-order / rotating first player (`seat_space`), no Scout (`third_space`), 2 chips per Face chip (`face_chip_gain`), scratch keeping 0 or all dice (`scratch_action_max`), plain d6 only or two variant types (`dice_set`), and baselines without jokers or without the Action board.
+`options` in `spec/game.yaml` lists the alternatives being simulated: the 0.2.0 shared Shop space (`shop_mode`), Pull costs 16 / escalating and the 0.2.0 cost 12 (`pull_cost`; the final cost is chosen by plan 003), the 0.2.0 separate Turn order space (`seat_space`), 2 chips per Face chip (`face_chip_gain`), scratch rules (`scratch_rule`: everyone may scratch keeping ≤1 die and Scrapper ≤2; everyone keeps ≤2 with no Scrapper; the 0.2.0 keep-all) and a Scrapper that keeps ≤3 (`scrapper_keep`), plain d6 only or two variant types (`dice_set`), and baselines without jokers or without the Action board. Plan 003 also decides whether the Jokers-only board becomes the main board.
 
 ---
 **Play:** print-and-play `dist/pnp/` · web playtest (see `CLAUDE.md` › Commands) · Tabletop Simulator `dist/tts/`.
