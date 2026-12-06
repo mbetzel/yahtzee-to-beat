@@ -1,5 +1,5 @@
 # All rules data. Single source for engine, pnp, tts, web. Version must match README header.
-version: 0.3.0
+version: 0.4.0
 name: Dieabolical
 players: {min: 1, max: 4}
 rounds: 13
@@ -10,7 +10,7 @@ setup:
   next: {d6: 5}
   pull: 5
   chips: 0
-  turn_order: random         # then set each round by the seat pick (options.seat_space)
+  turn_order: random         # then set each round by the Cash in seat pick
 
 limits:
   pull_max: 7                # deep_pockets: +1
@@ -65,29 +65,24 @@ categories:
 upper_bonus: {threshold: 63, points: 35}   # total of the six upper boxes after jokers
 # scratch = write 0 in an open box, commit nothing; up to action_max rolled dice (player's choice) stay Action dice,
 # the rest -> Staging. voluntary: false = only when no open box can score (forced zero).
-scratch: {score: 0, commit: none}
-# options.scratch_rule. base = every player; scrapper = holder of jokers.scrapper (null = Scrapper not in the deck).
-scratch_rules:
-  joker: {base: {voluntary: false, action_max: 0}, scrapper: {voluntary: true, action_max: keep}}   # keep = options.scrapper_keep
-  plus1: {base: {voluntary: true, action_max: 1}, scrapper: {voluntary: true, action_max: 2}}      # variant B
-  plus2: {base: {voluntary: true, action_max: 2}, scrapper: null}                                  # Q3 a draft
-  all:   {base: {voluntary: true, action_max: all}, scrapper: null}                                # 0.2.0 reference
+# base = every player; scrapper = holder of jokers.scrapper (also on a forced zero). 0.4.0: plus1 / plus2 / all closed.
+scratch:
+  score: 0
+  commit: none
+  base:     {voluntary: false, action_max: 0}
+  scrapper: {voluntary: true, action_max: 3}    # was keep all (0.3.0); options.scrapper_keep sweeps 2
 score_sheet: {joker_rows: 4}               # blank rows for filled joker boxes (Long Run's 2nd LS uses one)
 
-# Joker shop. Default options.shop_mode = cards: each face-up row card is its own bump space.
+# Joker shop: each face-up row card is its own bump space (0.4.0: shared shop closed).
 shop:
-  row: 3                     # face-up jokers in the shop row (spaces board); jokers_only: jokers_only.row
+  row: 3                     # face-up jokers in the shop row (spaces board); jokers_only: jokers_only.row; options.shop_row_4p sweeps 4 at 4p
   row_order: age             # leftmost = oldest; new cards enter at the right end
   jokers_max: {1: 4, 2: 4, 3: 4, 4: 3}   # by player count; held at once (consumables never count)
   limit_full: discard_or_decline         # taking a card at the limit: discard one of yours first, or decline (card stays in the row)
   start: draft               # deal start_deal jokers (never consumables), keep 1, shuffle the rest back
   start_deal: 2
-  resolve: row_order         # cards: at Return each card goes to the player holding it, left to right
-  card_min_bid: cost         # cards: a stack on a card needs bid >= its cost (and > the bid there, bump)
-  shared:                    # only options.shop_mode = shared (0.2.0 comparison)
-    buy_order: bid_desc      # every occupant buys once, highest bid first; ties keep turn order
-    min_bid: cheapest_in_row
-    refill: end_of_step      # row not refilled between buyers
+  resolve: row_order         # at Return each card goes to the player holding it, left to right
+  card_min_bid: cost         # a stack on a card needs bid >= its cost (and > the bid there, bump)
   refill: end_of_round       # Return: fill empty slots from the deck
   refresh: rotate_if_unbought   # then, if no card was taken this round: discard the oldest, reveal 1
   deck_empty: reshuffle_discards
@@ -95,39 +90,38 @@ shop:
 # Joker effects (engine primitives). tag = archetype for bots/metrics, not a rule.
 # cost = printed on the card = min bid on its card space. Tier prices common 5 / uncommon 9; tuned per joker.
 # Order at scoring: box base (incl. category x) -> mult effects -> add effects (add only if base > 0).
-# 0.3.0 changes vs 0.2.0 marked "was".
+# 0.4.0 changes vs 0.3.0 marked "was".
 jokers:
-  second_wind:      {name: Second Wind,      tier: uncommon, cost:  9, tag: flex,      effect: {rolls: 1}}                      # was rare 13
-  wild_ones:        {name: Wild Ones,        tier: common,   cost:  5, tag: kinds,     effect: {wild: {face: 1, for: kind}}}     # was rare 13
+  second_wind:      {name: Second Wind,      tier: common,   cost:  5, tag: flex,      effect: {rolls: 1}}                      # was uncommon 9
+  wild_ones:        {name: Wild Ones,        tier: common,   cost:  5, tag: kinds,     effect: {wild: {face: 1, for: kind, scores_as: copied}}}   # was scores_as 1 (0.3.0)
   topsy:            {name: Topsy,            tier: common,   cost:  5, tag: straights, effect: {flip: 1}}
   tinker:           {name: Tinker,           tier: uncommon, cost:  9, tag: flex,      effect: {chips_per_round: 1, chips_max: 2}}
-  deep_pockets:     {name: Deep Pockets,     tier: common,   cost:  5, tag: flex,      effect: {pull_discount: 4, pull_max: 1}}  # was uncommon 9, {pull: 1, pull_max: 1}
+  deep_pockets:     {name: Deep Pockets,     tier: uncommon, cost:  9, tag: flex,      effect: {pull_discount: 3, pull_max: 1, on_loss: pull_to_max}}  # was common 5, discount 4; options.dp_discount sweeps 2 / 4
   small_fry:        {name: Small Fry,        tier: uncommon, cost:  9, tag: upper,     effect: {mult: {cats: [ones, twos, threes], x: 2}}}
   ladder:           {name: Ladder,           tier: uncommon, cost:  9, tag: upper,     effect: {upper_bonus: {threshold: 50, points: 50}}}   # replaces the bonus
-  even_steven:      {name: Even Steven,      tier: common,   cost:  5, tag: upper,     effect: {add_if_all: {parity: even, pts: 2}}}         # was pts 5
-  odd_job:          {name: Odd Job,          tier: common,   cost:  5, tag: small,     effect: {add_if_all: {parity: odd, pts: 2}}}          # was pts 5
-  pocket_money:     {name: Pocket Money,     tier: uncommon, cost:  9, tag: small,     effect: {add_per_action_dice: {per: 2, pts: 1}}}      # was +1 per Action die; round down
-  couples:          {name: Couples,          tier: uncommon, cost:  9, tag: small,     effect: {boxes: {pair: 1}}}                           # was 2 boxes
+  even_steven:      {name: Even Steven,      tier: common,   cost:  5, tag: upper,     effect: {add_if_all: {parity: even, pts: 2}}}
+  odd_job:          {name: Odd Job,          tier: common,   cost:  5, tag: small,     effect: {add_if_all: {parity: odd, pts: 2}}}
+  pocket_money:     {name: Pocket Money,     tier: uncommon, cost:  9, tag: small,     effect: {add_per_action_dice: {per: 2, pts: 1}}}      # round down
+  couples:          {name: Couples,          tier: uncommon, cost:  9, tag: small,     effect: {boxes: {pair: 1}}}
   low_ball:         {name: Low Ball,         tier: common,   cost:  5, tag: small,     effect: {boxes: {low_ball: 1}}}
   kinfolk:          {name: Kinfolk,          tier: uncommon, cost:  9, tag: kinds,     effect: {add_per_pattern_die: {cats: [three_kind, four_kind, yahtzee, six_kind, seven_kind, twin_triples], pts: 2}}}
-  big_family:       {name: Big Family,       tier: common,   cost:  5, tag: kinds,     effect: {boxes: {six_kind: 1, seven_kind: 1}, add: {cats: [yahtzee], pts: 10}}}   # was boxes only
+  big_family:       {name: Big Family,       tier: common,   cost:  5, tag: kinds,     effect: {boxes: {six_kind: 1, seven_kind: 1}, add: {cats: [yahtzee], pts: 10}}}
   twin_triples:     {name: Twin Triples,     tier: common,   cost:  5, tag: kinds,     effect: {boxes: {twin_triples: 1}}}
-  straight_shooter: {name: Straight Shooter, tier: uncommon, cost:  9, tag: straights, effect: {add: {cats: [small_straight, large_straight, huge_straight], pts: 10}}}   # was common 5
+  straight_shooter: {name: Straight Shooter, tier: uncommon, cost:  9, tag: straights, effect: {add: {cats: [small_straight, large_straight, huge_straight], pts: 10}}}
   huge_straight:    {name: Huge Straight,    tier: common,   cost:  5, tag: straights, effect: {boxes: {huge_straight: 1}}}
-  long_run:         {name: Long Run,         tier: common,   cost:  5, tag: straights, effect: {boxes: {large_straight: 1}}}             # was uncommon 9
-  scrapper:         {name: Scrapper,         tier: uncommon, cost:  9, tag: flex,      effect: {scratch: scrapper}}   # new; see scratch_rules
+  long_run:         {name: Long Run,         tier: common,   cost:  5, tag: straights, effect: {boxes: {large_straight: 1}}}
+  scrapper:         {name: Scrapper,         tier: uncommon, cost:  9, tag: flex,      effect: {scratch: scrapper}}   # see scratch.scrapper (was keep all)
 
 # Central board (options.board = spaces). shared: one stack per player, never bumped.
 # Others: one stack total, bump on strictly higher bid. slots = separate copies by player count (hold at most one copy).
-# when: always | dice (options.dice_set != none) | seat_separate (options.seat_space = separate)
+# when: always | dice (options.dice_set != none)
 spaces:
-  cash_in:      {when: always, effect: [points_half_bid, choose_seat], shared: true, min_bid: 0}   # seat pick per options.seat_space; occupants pick seats high bid first
+  cash_in:      {when: always, effect: [points_half_bid, choose_seat], shared: true, min_bid: 0}   # occupants pick seats, high bid first
   add_die:      {when: dice, effect: gain_die, to: next, min_bid: 0, slots: {1: 1, 2: 1, 3: 2, 4: 2}}
-  face_chip:    {when: always, effect: gain_chip, min_bid: 0, slots: {1: 1, 2: 1, 3: 2, 4: 2}}   # chips per options.face_chip_gain
+  face_chip:    {when: always, effect: gain_chip, min_bid: 0, slots: {1: 1, 2: 1, 3: 2, 4: 2}}   # 1 chip (face_chip_gain 2 closed)
   remove_die:   {when: dice, effect: remove_own_die_then_chip, min_bid: 0}   # owner picks any Staging die after Return; pool >= limits.pool_min; +1 chip
-  upgrade_pull: {when: always, effect: pull_plus_1}                          # min bid from options.pull_cost; deep_pockets -4
-  turn_order:   {when: seat_separate, effect: choose_seat, shared: true, min_bid: 0}   # 0.2.0 separate space (sweep only)
-  # shop row cards: each face-up card is a space (shop.card_min_bid); shop_mode = shared replaces them with one shared `shop` space (shop.shared)
+  upgrade_pull: {when: always, effect: pull_plus_1, min_bid: 14, closed_at: pull_max}   # deep_pockets -3; options.pull_min_bid 16 = contingency only
+  # shop row cards: each face-up card is a space (shop.card_min_bid). 0.4.0: turn_order space and shared shop closed
 
 # options.board = jokers_only (user variant): board = shop row (n + 2 cards, each a bump space) + cash_in + face_chip.
 # Consumables resolve at once and go to the discard pile (no slot used); jokers go to your hand (hold limit applies).
@@ -135,24 +129,13 @@ jokers_only:
   spaces: [cash_in, face_chip]   # face_chip keeps its slots
   row: players_plus_2
   pull_from: [long_arms, deep_pockets]   # no upgrade_pull space
-  consumables:                   # one card each; shuffled into the joker deck only in this board; gain/trim only if dice_set != none
+  consumables:                   # copies: 1 unless given; shuffled into the joker deck only in this board; gain/trim only if dice_set != none
     add_d6hi:    {name: Gain High Die, cost: 4, effect: {gain_die: d6hi}}
     add_d6mid:   {name: Gain Mid Die,  cost: 4, effect: {gain_die: d6mid}}
     add_d6even:  {name: Gain Even Die, cost: 4, effect: {gain_die: d6even}}
     add_d6odd:   {name: Gain Odd Die,  cost: 4, effect: {gain_die: d6odd}}
-    trim_1:      {name: Trim,          cost: 3, effect: {remove_die: 1, chips: 1}}
-    trim_2:      {name: Trim,          cost: 3, effect: {remove_die: 1, chips: 1}}
-    long_arms_1: {name: Long Arms,     cost: pull, effect: {pull: 1}}   # was a slotted rare joker (cost 12); cost = Upgrade Pull min bid (options.pull_cost, deep_pockets -4)
-    long_arms_2: {name: Long Arms,     cost: pull, effect: {pull: 1}}
-
-# Upgrade Pull min bid (also Long Arms cost). escalate: base + step x upgrades you already bought (12, 16, 20). deep_pockets: -4.
-# Plan 003 default = first of flat14 -> flat16 -> escalate passing A4 + A35; flat12 (0.2.0) is a reference only.
-pull_cost:
-  flat14:   {min_bid: 14}
-  flat16:   {min_bid: 16}
-  escalate: {min_bid: 12, step: 4}
-  flat12:   {min_bid: 12}    # 0.2.0 reference only
-  none:     {min_bid: 0}     # baseline only
+    trim:        {name: Trim,          cost: 3, copies: 2, effect: {remove_die: 1, chips: 1}}
+    long_arms:   {name: Long Arms,     cost: pull, copies: 2, closed_at: pull_max, effect: {pull: 1}}   # cost = your Upgrade Pull min bid (deep_pockets -3); options.long_arms_copies sweeps 3
 
 placement:
   mode: bump                 # outbid stack returns to its owner's hand; owner acts next (even after passing)
@@ -163,25 +146,24 @@ placement:
   join: strictly_higher
 
 # Rules options. First value = rules default; remaining values are sim sweep only.
-# Fixed in 0.3.0 (0.2.0 sweeps closed): space slots scaled, seat pick = choose, jokers_only row n+2,
-# jokers_max by player count, start draft, no price scaling, no purchase / bump shop, no third space (Keep cut, no Scout).
+# Closed in 0.4.0 (plan 004): pull_cost (flat14 = spaces.upgrade_pull.min_bid), shop_mode, seat_space,
+# face_chip_gain, scratch_rule (plus1 / plus2 / all), scrapper keep all.
 options:
-  board:              [spaces, jokers_only]     # jokers_only = user variant (see jokers_only); becomes the default in 004 if plan 003 A28 shows J >= S
-  shop_mode:          [cards, shared]           # spaces board. shared = 0.2.0 shared Shop space (reference sweep only)
-  pull_cost:          [flat14, flat16, escalate, flat12, none]   # see pull_cost; none = baseline only
-  seat_space:         [merged, separate]        # merged = Cash in also picks seats | separate = 0.2.0 turn_order + cash_in (reference)
-  face_chip_gain:     [1, 2]
-  scratch_rule:       [joker, plus1, plus2, all]   # see scratch_rules
-  scrapper_keep:      [all, 3]                  # Scrapper's action_max under scratch_rule = joker
-  dice_set:           [four, none, two]         # see dice_sets
+  board:              [spaces, jokers_only]     # jokers_only = user variant; promotion rule: plan 003 A28 (J >= S)
+  dice_set:           [four, none, two]         # see dice_sets; re-decided by plan 004 A34
+  scrapper_keep:      [3, 2]                    # scratch.scrapper.action_max
+  dp_discount:        [3, 2, 4]                 # jokers.deep_pockets pull_discount
+  shop_row_4p:        [3, 4]                    # shop.row at 4 players
+  long_arms_copies:   [2, 3]                    # jokers_only.consumables.long_arms copies
+  pull_min_bid:       [14, 16]                  # spaces.upgrade_pull.min_bid; 16 = contingency only (plan 004 A4 / A35)
   jokers:             ["on", "off"]             # off = no shop row, no starting joker (baseline)
   action_phase:       ["on", "off"]             # off = no Action board at all (baseline)
 
 components:
   d6_per_player: 10
-  supply: {d6: 8, d6hi: 6, d6mid: 6, d6even: 6, d6odd: 6, chips: 12}   # hard caps; variants = pre-made dice (no in-play stickering); only dice_set types used
-  jokers: 19                           # poker cards, one per jokers entry (Scrapper out under scratch_rule plus2 / all)
+  supply: {d6: 8, d6hi: 7, d6mid: 6, d6even: 6, d6odd: 7, chips: 12}   # hard caps; variants = pre-made dice; only dice_set types used. was d6hi / d6odd 6
+  jokers: 19                           # poker cards, one per jokers entry
   boards: {central: 1, player: 4}      # central: cash_in, add_die, face_chip, remove_die, upgrade_pull + 3 row slots / jokers_only: cash_in, face_chip + 6 row slots
-  consumable_cards: 8                  # jokers_only only (4 gain + 2 Trim + 2 Long Arms)
+  consumable_cards: 8                  # jokers_only only (4 gain + 2 Trim + 2 Long Arms; 9 with long_arms_copies 3)
   score_pad: 1
 engine:
