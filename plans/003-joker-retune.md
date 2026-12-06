@@ -1,5 +1,5 @@
 # 003 — Dieabolical: joker retune, Pull, board cleanup
-Status: sim | Rules: 0.2.0 → 0.3.0 | Date: 2026-12-05
+Status: sim-review | Rules: 0.2.0 → 0.3.0 | Date: 2026-12-05
 
 ## Goal
 Fix the 002 balance problems: overtuned weak-hand jokers, Pull as the master stat, the scratch exploit (now a joker ability), and the dead Turn order and Keep spaces. Measure whether jokers_only should become the main board and whether variant dice earn their component cost.
@@ -202,43 +202,94 @@ Budget ≈23 min at 002 throughput (45 min cap ≈ 660k; 1.9× headroom). The si
 - 2026-12-05 user: Q9 (a) scratch = joker ability (variant A, Scrapper uncommon 9); forced zero (no box can score) → all rolled dice to Staging.
 - 2026-12-06 user: plan approved (gate 1).
 - 2026-12-05 designer (propose, final): plan, README and spec 0.3.0 updated to the answers. Scout, A33, Scout bot logic dropped; `pull_uses_slot` and `seat_space` chip/rotate dropped (unchosen options); flat14 = draft default; budget 352k → 323k games.
+- 2026-12-06 designer (review): iterate recommended; A38 mechanical plus2 overridden pending Q1; rulings ratified except Deep Pockets discard.
 - 2026-12-05 designer (propose, scratch revision): variant A drafted (no voluntary scratch; forced zero keeps no dice; new Scrapper joker, uncommon 9, keep all). B, plus2, all swept; `scrapper_keep` 3 swept; C12–C16, M3, A11, A15, A37, A38 updated; budget 323k → 340k games.
 
 ## Results
-Full report: `sim/reports/003.md` (rules 0.3.0, seed 1, 145 configs / 340,000 games, 17.3 min on 8 workers; budget rule did not scale stage 1). Raw output `sim/out/003/` (ignored). Mechanical comparison against §Model "Pass if"; no interpretation.
+Source: `sim/reports/003.md` (rules 0.3.0, seed 1, 145 configs / 340k games, 17.3 min on 8 workers, stage 1 not scaled). The sim's line-by-line comparison is in the report. The verdicts below are the designer's. ‡ = the miss traces to the bots' scoring weights (see S1), not only to the rules.
 
-| id | measured (2p / 4p unless noted) | pass |
-|---|---|---|
-| A1 / A1b | drafter vs greedy+ 68.1%; board contribution 40.2% / 37.1% | meets / meets |
-| A2 | Action die 66.7% / 66.0%; box != max-points box (2p) 11.6% | meets / misses |
-| A3 | pick rates all 5-40% (Cash in 29% / 32%). Ablation 2p spaces: card +11.6, Upgrade Pull +22.6, Cash in +3.1, Face chip +2.2, Add die -1.0, Remove die +1.3pp. jokers_only: card +17.9, Cash in +3.3, Face chip +9.4pp | picks meets; spaces ablation misses (Add, Remove); jokers_only meets |
-| A4 / A35 | flat14: Pull pick 9.0% / 8.2%, rush 49.9% / 25.0%; first acquisition = Pull 20.1% / 19.3%; at max r13 19.7% / 18.2%. flat16, escalate, flat12 (ref) also inside every band (report table) | all meet; default by the plan rule = **flat14** |
-| A5 / A6 / A7 / A8 | 100% / 100%; seats 50/50 and 25.1/25.6/24.3/24.9%; P(leader r7) 58.4% / 37.1% vs action_off 71.5% / 53.0%; bumped 15.1% (4p) | meets |
-| A9b | J: consumables / card buys 38.1% / 41.0%, Pull r13 5.29 / 5.34. J0: 13.8% / 20.9%, 5.35 / 5.48 | misses (Pull r13) |
-| A10 | dice p95 14; stock-outs d6hi 9.6, d6mid 4.6, d6even 3.6, d6odd 10.2%; chips p95 8 (4p) | misses (d6odd) |
-| A11 | scratcher_gift vs builder: keep all +70.6, keep 3 +24.0; plus1 / plus2 scratcher win 2.5% / 17.7% (2p), 4.8% (plus2 4p) | keep 3 meets (all misses); plus1, plus2 meet |
-| A12 | legal boxes p50 3; kickers 0-4; jokers changing a decision p50 0; turns per player-round 1.40 / 1.44, p90 2; 4p turns per round 4.0; re-joins 0.41 | meets |
-| A13 | arch_small 58.5% / 35.3% | meets / misses |
-| A14 | merged 2p -0.5 / +0.5, 4p -0.2 / -0.3pp; separate 2p -2.0 / +2.0, 4p +1.4 / -0.1pp | meets |
-| A36 | merged Cash in ablation +3.1pp, no space <= -2pp; separate bar_turn_order -1.8pp (002: -3.8pp) | meets / trap not shown |
-| A15 | gift delta (builder): common mean +11.2, uncommon +16.9. Outside band: second_wind +10.1, wild_ones +1.3, deep_pockets +30.3, odd_job +20.3, low_ball +5.0, twin_triples +4.4, scrapper +0.8. gift_pull +73.0 (v_pull 5.61). Scrapper keep 3 +1.2 (builder), +24.0 (scratcher_gift); `scrapper_keep` by the mechanical rule = 3 | misses |
-| A16 | outside 10-85% / 5%: wild_ones (0.2%, 0.2%), deep_pockets (89%, 52%), scrapper (0%, 0%) | misses |
-| A17 | max end-holder edge huge_straight +8.9pp | meets |
-| A18 / A19 | entropy 0.981 / 0.985, shares 17-30%, none 7% / 8%; win by intent archetype 44-57% (2p), 24-28% (4p) | meets |
-| A20 | kinds / straights / upper vs drafter 50.7 / 49.0 / 66.7% (2p), 27.7 / 22.2 / 44.5% (4p) | misses |
-| A21 / A22 / A23 | distinct 2.82, all-same 0.1% (4p), 14.5% vs chance 22.9% (2p); cosine 0.794 / 0.812 vs jokers=off 0.882 / 0.877; combo 71.6% / 50.5%, edge +5.8 / +6.1pp | meets |
-| A24 | card pick 17.6% / 14.8%; jokers per player-game 3.05 / 2.56; P(win given most jokers r7) 55.5% / 29.0% | 2p meets; 4p misses (pick, jokers) |
-| A26 | snipe 4.3% / 14.4%, first-buyer edge +1.8 / +1.8pp | misses |
-| A27 (shared, ref) | buyers with nothing 1.7%, rows short 0% | misses (<2%) |
-| A28 | rows passed (of 35): S 28, S-shared 27, J 27, S0 22, S2 27, J0 27. J vs S: J 27 < S 28; required rows missed none; A9b misses -> J < S. J0 vs S0: 27 vs 22, A9b misses -> J0 < S0 | J < S |
-| A29-A32 | stacks 1.40 / 1.44, >=2 stacks 31.9 / 31.7%; dice per stack 1.59 / 1.65, single 66.0 / 63.2%; filler 0.6 / 1.6%; targets >=2: 69.8% / 79.9% (S0: 24.3% / 67.2%) | A32 2p misses, rest meet |
-| A34 | S0 vs S: entropy +0.007 / +0.001, cosine +0.005 / +0.003, distinct +0.01 / 0.00, all-same -0.8 / -0.1pp, but arch_small 64.1% / 43.3% outside A13 -> misses. S2 vs S meets. J0 vs J: all deltas inside, arch_small 4p 37.0% -> misses | misses on the S board |
-| A37 | score delta vs plus2: joker -0.2 / -0.6, plus1 -0.2 / -1.3; A2 66-69%; forced zeros per player-game 0.26 / 0.30 (joker) | meets |
-| A38 | joker misses (Scrapper A15, A16), plus1 misses, plus2 meets; first passing in order = plus2 | mechanical |
-| A25 | 17.3 min on 8 workers | meets |
+**Per assumption** (2p / 4p)
+| id | verdict | numbers | note |
+|---|---|---|---|
+| A1 / A1b | PASS | drafter–greedy+ 68.1%; board +40.2 / +37.1% | |
+| A2 | FAIL ‡ | Action die 66.7 / 66.0% ✓; box ≠ max 11.6% (≥15; 002 15.5%) | The base no longer has voluntary scratch, and the bots value a pip at 0.4 pt (capped at 16) |
+| A3 | PASS picks / FAIL ablation | picks 7–32%. Ablation 2p (4p): card +11.6 (+8.8), Pull **+22.6** (+17.5), Cash in +3.1 (+4.8), chip +2.2 (+0.9), **Add die −1.0 (−2.8)**, Remove +1.3 (−1.1) | Pull is essential but rationed (A4 / A35 pass), accepted. **Add die is a trap at 4p and the most-picked exclusive space (29–32%)**: the bots overvalue it, and pool growth is worth ≈0 (002 +0.4pp). Feeds A34 |
+| A4 / A35 | PASS | flat14: pick 9.0 / 8.2%, rush 49.9 / 25.0%, first = Pull 20 / 19%, at max r13 20 / 18%. flat16 and escalate also pass | **Default flat14 (plan rule). Ratified.** Pull is no longer anyone's opener |
+| A5 / A6 / A7 / A8 | PASS | 100 / 100%; seats 50/50, 24.3–25.6%; leader r7 58.4 / 37.1% vs off 71.5 / 53.0%; bumped 15.1% | The board damps snowballing (−13 / −16pp) |
+| A9b | FAIL | J Pull r13 5.29 / 5.34 (≥5.8); consumables 38 / 41% ✓ | Pull starvation as C10 predicted, so J stays a variant |
+| A10 | FAIL (narrow) | dice p95 14 ✓, chips p95 8 ✓; stock-out d6odd 10.2%, d6hi 9.6% (≤10) | If the variant dice stay: supply d6odd / d6hi 6 → 7 |
+| A11 | PASS at keep 3 | scratcher_gift: keep all **+70.6** (87.9% win), keep 3 **+24.0** (64.0%); plus1 / plus2 scratcher 2.5 / 17.7 / 4.8% | Keep all is the 0.2.0 exploit; keep 3 is in band |
+| A12 | PASS | legal boxes p50 3; kickers 0–4; jokers that change a decision p50 0; turns/pr 1.40 / 1.44, p90 2; 4p 4.0 turns/round; re-joins 0.41 | 002's A12 metric miss is fixed |
+| A13 | PASS 2p / FAIL 4p ‡ | arch_small 58.5 / **35.3%** (≤33) | arch_small = builder with pip value ×1.6 (S1) |
+| A14 / A36 | PASS | merged edges ≤0.5pp; Cash in ablation +3.1 / +4.8pp, no space ≤ −2pp except Add die at 4p | Merged Cash in fixes the Turn order trap. The `separate` reference no longer shows a trap (−1.8pp), which does not matter |
+| A15 | FAIL (4 cards) | tier means common 11.2 < uncommon 16.9 ✓. Out of band: **Deep Pockets +30.3** (common ≤20), **Wild Ones +1.3**, Second Wind +10.1 (uncommon ≥12), Scrapper +0.8 (builder policy, see below). On the edge: Odd Job +20.3, Low Ball +5.0, Twin Triples +4.4 (each within CI or a combo piece). gift_pull +73.0 → v_pull 5.61 | 12 of 19 jokers in band. Retunes: Even Steven / Odd Job / Couples / Pocket Money / Straight Shooter / Long Run / Big Family all landed on their M2 values ±5 except Couples (+15 vs +26) |
+| A16 | FAIL | Deep Pockets 89% bought when revealed (must-buy); Wild Ones 0.2%, Scrapper 0% (dead) | Scrapper 0% is a bot artefact (V = 2.0 floor) |
+| A17 | PASS | max end-holder Huge Straight +8.9pp | Deep Pockets 002 +24pp → now within |
+| A18 / A19 | PASS | entropy 0.981 / 0.985; shares 17–30%, none 7 / 8%; win by intent 44–57% / 24–28% | **Variety goal met** (002: 0.86, kinds 7%) |
+| A20 | FAIL ‡ | kinds 50.7 / 27.7 ✓, straights 49.0 / 22.2 ✓, **upper 66.7 / 44.5%** | arch_upper = builder + 3 pts per upper box. Builder upper bonus 70.7% vs drafter 61.8%: the drafter underweights the bonus. Probably a bot weakness, but it could be a dominant line. Must be settled in 004 |
+| A21 / A22 / A23 | PASS | 4p 2.82 distinct, all-same 0.1%; 2p same 14.5% vs chance 22.9%; cosine 0.794 / 0.812 vs 0.882 / 0.877; combo 72 / 51%, edge +5.8 / +6.1pp | **Asymmetry goal met** |
+| A24 | PASS 2p / FAIL 4p (narrow) | card pick 17.6 / 14.8%; jokers/pg 3.05 / 2.56; P(win \| most r7) 55.5 / 29.0% | 4p hold limit 3 caps jokers; 4p row of 3 is thin. Sweep a 4p row of 4 |
+| A26 | FAIL (narrow) | snipe 4.3 / 14.4% (≥5 / ≥15); first-buyer edge +1.8pp | Contest is real and the stakes are low. Accept unless 004's row sweep moves it |
+| A27 | ref only | shared: empty-handed 1.7% | Reference only, closed |
+| A28 | mechanical: J < S | S 28 / 35, J 27, S2 27, S0 22, J0 27; A9b fails | 004 base = spaces board (J stays the variant) |
+| A29–A31 | PASS | stacks 1.40 / 1.44, ≥2 32%; dice/stack 1.6, single 63–66%; filler 0.6 / 1.6% | |
+| A32 | FAIL 2p ‡ | ≥2 good targets 69.8 / 79.9% (002 63 / 71) | Better than 002. Measured with bot values that overprice Add die |
+| A34 | FAIL (only on the A13 guard) | S0 vs S: entropy +0.007 / +0.001, cosine +0.005 / +0.003, distinct +0.01, all-same −0.8 / −0.1pp, **all ✓**; guard A13 arch_small 64.1 / 43.3% ✗. S2 vs S passes everything. S0 also loses A29 (27 / 25%), A32 (24 / 67%), A23 2p | **The dice add no diversity** (002 and 003 agree). What they carry is placement texture (the Add / Remove spaces), and part of that is the Add die trap. The A13 guard fails on S at 4p too, so it is not a clean test of the dice → Q3 |
+| A37 | PASS | joker vs plus2 −0.2 / −0.6 pts; forced zeros 0.26 / 0.30 per player-game | Removing voluntary scratch costs nothing |
+| A38 | mechanical plus2 → **designer: `joker`, keep 3** | see Scrapper verdict | Q1 |
+| A25 | PASS | 17.3 min | |
 
-004 matrix cell (A28 x A34): **spaces board, 4 variant types**.
-Notes for the designer (facts): bots rarely use Scrapper voluntarily (0.17 voluntary scratches per game, gift_scrapper Δ +0.8), so its calibrated V sits at the floor (2.0) and drafters never buy it; the same holds for Wild Ones (+1.3). `scratcher_gift` is the only probe that exploits it. Stage-0 to stage-1 mirror scores moved by <= 1.0 point.
+**Scrapper / A38 verdict (sim note 1).** The A15/A16 miss comes from the bot policy, not from the card.
+- The builder does consider a voluntary scratch by EV, but it prices kept dice at 0.4 pt/pip (capped at 16 pips, at most 6.4 pts) against a box's expected value. So it scratches 0.17×/game and gains +0.8.
+- `scratcher_gift` holds the same card with a crude unconditional r1–4 policy. It gains +24.0 at keep 3 and +70.6 at keep all (3.4–4.0 scratches/game).
+- The card's true Δ is therefore **≥ +24 at keep 3**, inside the uncommon band but near its top (28). A conditional policy (scratch only bad rolls) could push it over. **Keep all is an exploit (+70.6) and is rejected for good.**
+- A16's 0% buy rate follows from calibrated V = 2.0 (the floor), so the drafter never prices it. The card is not dead.
+- Wild Ones is different: the hold logic does use wilds (`common.py` plan_hold). It is weak because kinds are already easy with 5–7 dice (Yahtzee box hit 89%) and wild 1s score as 1 (002 ruling 4). **The card itself is dead (002 +6.4, 003 +1.3).** → Q2
+
+**Rulings ratified / changed** (README wording lands in the 004 draft)
+| ruling (report) | verdict |
+|---|---|
+| Long Arms cannot be taken at Pull max; min bid = your current Upgrade Pull bid | **ratify** (same as Upgrade Pull, and it avoids a buy that does nothing) |
+| Escalate counts upgrades resolved earlier; same-round stacks priced before resolving | **ratify** as the sweep ruling. flat14 is the default, so it stays out of the README |
+| Deep Pockets: Pull 8 persists if discarded, counts as 7 while gone | **change**: "If you lose Deep Pockets, lower your Pull to your Pull max." Nothing hidden to track; the sim's version restores Pull 8 for free if the card is rebought after a reshuffle |
+| Scrapper on a forced zero keeps its dice | ratify (the card says "whenever you scratch") |
+| Cash in seat picks in bid order, last seat auto, others fill in order | ratify (already in README) |
+| Decline at the limit leaves the card; an untaken row still rotates its oldest card | ratify |
+| Metric rulings (A12 legal boxes, archetype by intent, A3/A21/A22 baselines, calibration) | ratify |
+
+**Surprises**
+- **S1 The bots' scoring weights are the weak point now.** Three independent signals:
+  - arch_small (pip value ×1.6) beats the drafter, 58.5 / 35.3%.
+  - arch_upper (+3 per upper box) beats it, 66.7 / 44.5%.
+  - scratcher beats the EV builder with the same Scrapper, +24 vs +1.
+  
+  A2's 11.6% fits the same picture: pips are underpriced, so scores almost always maximise points. In 002 the drafter lost to every fixed bot on joker valuation. That is fixed now: kinds and straights are fair. The remaining gap is in how the bots score.
+- S2 Pull is solved by price, not by nerfing. gift_pull +73 (one level from setup), yet rush = 50 / 25% and only 20% open with Pull. Scarcity (1.06 buys per player-game) does the work.
+- S3 Big Family (+10 Yahtzee) landed at +9.7 vs prior 11. Couples at 1 box landed at +15 (M2 +26): the 002 spot check overestimated it.
+- S4 Add die: picked most, worth least. Two plans in a row now show pool growth is worth ≈0.
+- S5 Scores barely move across `scratch_rule` (±1.3 pts), so the scratch rule is purely a texture choice once keep all is gone.
+
+**What worked:** card shop, merged Cash in (Turn order trap gone, seats fair), flat14 Pull (no funnel), the joker retune (diversity 0.98, asymmetry, no snowball), no voluntary scratch in the base (A37), A12 downtime. **What didn't:** Deep Pockets is still must-buy; Wild Ones is dead; Scrapper can't be judged with the current bots; the upper / small fixed bots beat the main bot; the variant-dice question can't be settled while the A13 guard is bot-driven; jokers_only is Pull-starved.
+
+**Recommendation: iterate → 004 (rules 0.4.0, minor).** Seeded changes:
+| # | change | key | measure |
+|---|---|---|---|
+| 1 | **Bot calibration first (stage 0).** Drafter ladder: pip value ×{1, 1.3, 1.6, 2} × upper-box bias {0, 1.5, 3} × PIP_CAP {16, 24}, each vs the 003 drafter (2p ×2000). Adopt the best as the new core for all builder-family bots. Price Add die from its ablation, not from a prior. Then re-run everything on the new drafter | bots | new drafter vs old ≥55%; then A2, A13, A20, A32 |
+| 2 | Scratch: `joker` + **Scrapper keeps ≤3** (Q1). README: "Whenever you scratch, up to 3 of your rolled dice become Action dice." Scrapper V calibrated from the better of the EV builder and `scratcher_gift`; sweep keep {2, 3} | `scrapper_keep` [3, 2]; drop `all` | A15 +12..+28 on the better policy; A16 |
+| 3 | Deep Pockets → **uncommon 9, discount 3** (C3 mechanical retier; cost alone does not move the gift Δ) | `jokers.deep_pockets`; sweep discount {2, 3, 4} | A15 ≤ +28, A16 ≤85% |
+| 4 | Second Wind → **common 5** (Δ +10.1 fits the common band) | `jokers.second_wind` | A15 |
+| 5 | Wild Ones (Q2): wild 1s score as the face they copy; cut in 005 if still Δ < +5 | `jokers.wild_ones` | A15, A16 |
+| 6 | Variant dice (Q3): keep four in 0.4.0 and re-run A34 (S vs S0 vs S2) on the new drafter. If kept: supply d6hi / d6odd 7 | `dice_set`, `components.supply` | A34, A10 |
+| 7 | 4p shop row 4 sweep | `shop.row` by n | A24, A26 |
+| 8 | J: Long Arms ×3 sweep (only path to promotion) | `jokers_only.consumables` | A9b |
+| 9 | Deep Pockets discard ruling (above); Long Arms at max ruling in README | README | — |
+| 10 | Close the decided sweeps: flat16 / escalate / flat12, shared shop, seat `separate`, scratch plus1 / plus2 / all, `face_chip_gain` 2. Budget goes to stage 0 + re-measure | `options` | A25 |
+| — | Watch, unchanged: Odd Job +20.3 (CI covers 20), Low Ball +5.0, Twin Triples +4.4 (combo piece, holder win 61 / 34%) | | |
+
+**Questions** (recommendation first)
+- Q1 Scratch default (the A38 mechanical rule says plus2): **a `joker` + Scrapper keep ≤3** (the user's Q9 choice; card in band by `scratcher_gift`, miss is a bot artefact) · b `plus2`, Scrapper cut (mechanical; base rule used 0.12×/game) · c `joker`, no Scrapper (18 jokers, shortest rules)
+- Q2 Wild Ones (dead two plans running): **a rework, "wild 1s score as the face they copy" (sweep; cut in 005 if Δ < +5)** · b cut now (18 jokers; kinds keeps Kinfolk, Big Family, Twin Triples) · c leave as is
+- Q3 Variant dice (A34 failed only on its A13 guard; the diversity deltas are all ≈0): **a keep four in 0.4.0, re-decide in 004 with the recalibrated drafter** · b cut now (plain d6, no pool loop / supply / Add-Remove; accept the thinner board: A29 27%, A32 2p 24%) · c two types now (S2 passes A34; halves variant dice, keeps the pool-loop rules)
 
 ## Build notes
 - Engine 0.3.0: `engine/engine/game.py` rewritten for the 0.3.0 options (deleted: purchase / bump shop, Keep, `extra_spaces`, `space_slots`, `turn_order_effect`, `jokers_only_row`, `purchase_pay`, `shop_refill`, `jokers_max`, `start_joker`, `price_scale`, rare tier). New: merged Cash in (points, then seat picks), `pull_discount`, `pull_max` (Deep Pockets), `add_per_action_dice`, `scratch_rules` + Scrapper, Long Arms consumable with `cost: pull`, escalate pricing (`Player.upgrades`), `face_chip_gain`, `dice_set`. `new_game(..., draft=False)` skips the start draft; `gifts={seat: joker | "pull"}`.
