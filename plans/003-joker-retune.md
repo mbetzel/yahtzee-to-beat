@@ -1,5 +1,5 @@
 # 003 — Dieabolical: joker retune, Pull, board cleanup
-Status: sim-review | Rules: 0.2.0 → 0.3.0 | Date: 2026-12-05
+Status: iterated | Rules: 0.2.0 → 0.3.0 | Date: 2026-12-05
 
 ## Goal
 Fix the 002 balance problems: overtuned weak-hand jokers, Pull as the master stat, the scratch exploit (now a joker ability), and the dead Turn order and Keep spaces. Measure whether jokers_only should become the main board and whether variant dice earn their component cost.
@@ -204,6 +204,7 @@ Budget ≈23 min at 002 throughput (45 min cap ≈ 660k; 1.9× headroom). The si
 - 2026-12-05 designer (propose, final): plan, README and spec 0.3.0 updated to the answers. Scout, A33, Scout bot logic dropped; `pull_uses_slot` and `seat_space` chip/rotate dropped (unchosen options); flat14 = draft default; budget 352k → 323k games.
 - 2026-12-06 designer (review): iterate recommended; A38 mechanical plus2 overridden pending Q1; rulings ratified except Deep Pockets discard.
 - 2026-12-05 designer (propose, scratch revision): variant A drafted (no voluntary scratch; forced zero keeps no dice; new Scrapper joker, uncommon 9, keep all). B, plus2, all swept; `scrapper_keep` 3 swept; C12–C16, M3, A11, A15, A37, A38 updated; budget 323k → 340k games.
+- 2026-12-06 user (gate 3): **iterate → 004**. Q1 (a) `joker` + Scrapper keeps ≤3 · Q2 (a) rework Wild Ones (wild 1s score as the face they copy; cut in 005 if Δ < +5) · Q3 (a) keep four variant dice, re-decide in 004 with recalibrated drafter.
 
 ## Results
 Source: `sim/reports/003.md` (rules 0.3.0, seed 1, 145 configs / 340k games, 17.3 min on 8 workers, stage 1 not scaled). The sim's line-by-line comparison is in the report. The verdicts below are the designer's. ‡ = the miss traces to the bots' scoring weights (see S1), not only to the rules.
