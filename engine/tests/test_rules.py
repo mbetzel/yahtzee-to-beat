@@ -5,7 +5,7 @@ import pytest
 
 from engine import game as g
 from engine.bots import BOTS
-from engine.bots.scripted import GIFTS
+from engine.bots.scripted import GIFTS, PRIOR
 from engine.game import CATS, CIDX, SPEC
 
 
@@ -121,17 +121,35 @@ def test_joker_boxes_patterns():
 def test_wild_ones_fill_kind_patterns_only():
     assert so("yahtzee", [3, 3, 3, 1, 1], wild=True) == {(1, 1, 3, 3, 3): 50}
     assert so("yahtzee", [3, 3, 3, 1, 1]) == {}
-    assert (3, 3, 3, 1) in so("three_kind", [3, 3, 1, 5, 6], wild=True) or (1, 3, 3) in so(
-        "three_kind", [3, 3, 1, 5, 6], wild=True
-    )
+    assert (1, 3, 3) in so("three_kind", [3, 3, 1, 5, 6], wild=True)
     fh = so("full_house", [3, 3, 1, 5, 5], wild=True)
     assert (1, 3, 3, 5, 5) in fh
     assert so("twin_triples", [2, 2, 1, 5, 5, 1], wild=True) == {(1, 1, 2, 2, 5, 5): 45}
-    # straights and sums are unaffected: the 1 stays a 1
+    # straights and Chance are unaffected: the 1 stays a 1
     assert so("small_straight", [1, 2, 3, 4], wild=True) == {(1, 2, 3, 4): 30}
-    assert so("three_kind", [3, 3, 1], wild=True)[(1, 3, 3)] == 7
+    assert so("chance", [1, 4], wild=True)[(1, 4)] == 5
     # a wild die cannot start a pattern on its own value of another number
-    assert so("pair", [1, 4, 5], wild=True)[(1, 4)] == 5 * 2
+    assert so("pair", [1, 4, 5], wild=True)[(1, 4)] == (4 + 4) * 2
+
+
+def test_wild_ones_score_as_the_face_they_copy():
+    # README: 3 of a Kind 6-6-1-1-4 = five dice, 6-6-6-6 + 4 = 28
+    o = so("three_kind", [6, 6, 1, 1, 4], wild=True)
+    assert o[(1, 1, 4, 6, 6)] == 28 and o[(1, 6, 6)] == 18
+    assert (1, 6, 6) not in so("three_kind", [6, 6, 1, 1, 4])  # no joker: a 1 cannot fill
+    o = so("three_kind", [6, 6, 6, 1, 4], wild=True)
+    assert o[(1, 4, 6, 6, 6)] == 6 * 4 + 4  # a kicker 1 copies too
+    assert so("four_kind", [5, 5, 5, 1], wild=True)[(1, 5, 5, 5)] == 20
+    assert so("pair", [6, 1], wild=True)[(1, 6)] == (6 + 6) * 2
+    # needs a natural die of the copied face: 1-1-1 alone is three 1s; with a natural 5 they copy it
+    o = so("three_kind", [1, 1, 1, 5], wild=True)
+    assert o[(1, 1, 1)] == 3 and o[(1, 1, 1, 5)] == 20
+    assert so("three_kind", [1, 1, 1], wild=True) == {(1, 1, 1): 3}
+    # without the joker a 1 is a 1
+    assert so("three_kind", [6, 6, 6, 1, 4])[(1, 4, 6, 6, 6)] == 23
+    # fixed-score kinds and upper boxes are unchanged
+    assert so("full_house", [6, 6, 1, 4, 4], wild=True)[(1, 4, 4, 6, 6)] == 25
+    assert so("ones", [1, 1, 6], wild=True) == {(1, 1): 2}
 
 
 def test_upper_needs_matching_dice():
@@ -237,24 +255,34 @@ def test_second_wind_rolls_and_tinker_chips():
 # ---- config / components
 def test_config_options():
     with pytest.raises(ValueError):
-        g.make_config(2, shop_mode="nope")
-    for gone in ("price_scale", "extra_spaces", "turn_order_effect", "start_joker", "jokers_max"):
+        g.make_config(2, dice_set="nope")
+    closed = ("price_scale", "extra_spaces", "start_joker", "jokers_max", "shop_mode", "pull_cost",
+              "seat_space", "face_chip_gain", "scratch_rule")  # fmt: skip
+    for gone in closed:
         with pytest.raises(ValueError):
             g.make_config(2, **{gone: 1})
-    with pytest.raises(ValueError):
-        g.make_config(2, shop_mode="purchase")
-    assert g.make_config(2).shop_mode == "cards" and g.make_config(2).pull_cost == "flat14"
-    assert g.make_config(2, board="jokers_only", shop_mode="shared").shop_mode == "cards"
+    for k, bad in (("scrapper_keep", 1), ("dp_discount", 5), ("pull_min_bid", 15)):
+        with pytest.raises(ValueError):
+            g.make_config(2, **{k: bad})
+    c = g.make_config(2)
+    assert (c.scrapper_keep, c.dp_discount, c.pull_min_bid, c.long_arms_copies) == (3, 3, 14, 2)
     assert g.jokers_limit(g.make_config(4)) == 3 and g.jokers_limit(g.make_config(2)) == 4
-    assert g.row_size(g.make_config(3)) == 3
+    assert g.row_size(g.make_config(3)) == 3 and g.row_size(g.make_config(4)) == 3
+    assert g.row_size(g.make_config(4, shop_row_4p=4)) == 4
+    assert g.row_size(g.make_config(2, shop_row_4p=4)) == 3  # the option is 4p only
     assert g.row_size(g.make_config(3, board="jokers_only")) == 5
     cfg = g.make_config(2)
     assert g.card_cost(cfg, "wild_ones") == 5 and g.card_cost(cfg, "scrapper") == 9
+    assert g.card_cost(cfg, "deep_pockets") == 9 and g.card_cost(cfg, "second_wind") == 5
     assert g.card_cost(cfg, "add_d6hi") == 4 and g.card_cost(cfg, "trim_1") == 3
     s, _ = fresh(2)
     p = s.players[0]
     assert g.card_cost(cfg, "long_arms_1", p) == 14  # Long Arms costs the Upgrade Pull bid
-    assert g.card_cost(cfg, "long_arms_1", replace(p, jokers=("deep_pockets",))) == 10
+    dp = replace(p, jokers=("deep_pockets",))
+    assert g.card_cost(cfg, "long_arms_1", dp) == 11
+    for d, bid in ((2, 12), (4, 10)):
+        assert g.card_cost(g.make_config(2, dp_discount=d), "long_arms_1", dp) == bid
+    assert g.card_cost(g.make_config(2, pull_min_bid=16), "long_arms_1", p) == 16
 
 
 def test_space_keys_by_option():
@@ -262,12 +290,9 @@ def test_space_keys_by_option():
     assert k == ("cash_in", "add_die", "face_chip", "remove_die", "upgrade_pull")
     k4 = g.static_keys(g.make_config(4))
     assert "add_die#1" in k4 and "face_chip#1" in k4 and "remove_die#1" not in k4
-    assert "turn_order" not in k and "turn_order" in g.static_keys(
-        g.make_config(2, seat_space="separate")
-    )
+    assert "turn_order" not in k4 and "shop" not in k4
     kn = g.static_keys(g.make_config(4, dice_set="none"))
     assert "add_die" not in kn and "remove_die" not in kn and "face_chip#1" in kn
-    assert "shop" not in k and "shop" in g.static_keys(g.make_config(2, shop_mode="shared"))
     assert g.static_keys(g.make_config(4, board="jokers_only")) == (
         "cash_in",
         "face_chip",
@@ -275,13 +300,17 @@ def test_space_keys_by_option():
     )
     s, _ = fresh(2)
     assert [x for x in g.space_keys(s) if x.startswith("card:")] == [f"card:{c}" for c in s.row]
+    s4, _ = fresh(4, shop_row_4p=4)
+    assert len(s4.row) == 4 and len([x for x in g.space_keys(s4) if x.startswith("card:")]) == 4
 
 
 def test_supply_follows_dice_set():
     sup = lambda **o: dict(zip(g.DTYPES, g.supply0(g.make_config(2, **o)), strict=True))  # noqa: E731
-    assert sup()["d6"] == 8 and sup()["d6hi"] == 6
+    assert sup()["d6"] == 8 and sup()["d6hi"] == 7 and sup()["d6odd"] == 7  # 7 since 0.4.0
+    assert sup()["d6mid"] == 6 and sup()["d6even"] == 6
     assert sup(dice_set="none") == {"d6": 8, "d6hi": 0, "d6mid": 0, "d6even": 0, "d6odd": 0}
     assert sup(dice_set="two")["d6even"] == 6 and sup(dice_set="two")["d6hi"] == 0
+    assert sup(dice_set="two")["d6odd"] == 7
 
 
 # ---- setup
@@ -314,21 +343,24 @@ def test_gift_skips_draft_and_pull_gift():
     assert s.phase != "draft"
 
 
-def test_scrapper_in_deck_only_for_joker_and_plus1():
+def test_scrapper_always_in_the_deck():
     def cards(**o):
         s, _ = fresh(2, **o)
         return set(s.deck) | set(s.row)
 
     assert "scrapper" in cards() and len(cards()) == 19
-    assert "scrapper" in cards(scratch_rule="plus1")
-    assert "scrapper" not in cards(scratch_rule="plus2") and len(cards(scratch_rule="all")) == 18
+    assert "scrapper" in cards(scrapper_keep=2) and "deep_pockets" in cards(dp_discount=2)
 
 
 def test_jokers_only_deck_by_dice_set():
     s, _ = fresh(2, board="jokers_only")
     cards = set(s.deck) | set(s.row)
     assert len(cards) == 27 and {"long_arms_1", "long_arms_2", "trim_2", "add_d6odd"} <= cards
+    assert "long_arms_3" not in cards
     assert len(s.row) == 4 and not [c for c in cards if c == "long_arms"]
+    s, _ = fresh(2, board="jokers_only", long_arms_copies=3)
+    cards = set(s.deck) | set(s.row)
+    assert len(cards) == 28 and "long_arms_3" in cards
     s, _ = fresh(2, board="jokers_only", dice_set="none")
     cards = set(s.deck) | set(s.row)
     assert len(cards) == 21 and "long_arms_1" in cards
@@ -393,46 +425,49 @@ def test_no_voluntary_scratch_without_scrapper():
         g.apply(s, ("scratch", "yahtzee", ()), rng)
 
 
-def test_scrapper_scratches_any_time_and_keeps_all_dice():
+def test_scrapper_scratches_any_time_and_keeps_up_to_three_dice():
     s, rng, seat = to_score(D(2, 3, 4, 5, 6), n=2, jokers=("scrapper",))
     sc = [a for a in g.legal(s) if a[0] == "scratch"]
-    assert sc and all(a[2] == (0, 1, 2, 3, 4) for a in sc)
-    assert ("scratch", "chance", (0, 1, 2, 3, 4)) in sc
-    s = g.apply(s, ("scratch", "yahtzee", (0, 1, 2, 3, 4)), rng)
+    assert sc and all(len(a[2]) == 3 for a in sc)  # exactly min(3, rolled) kept
+    assert any(a[:2] == ("scratch", "chance") for a in sc)  # even though Chance can score
+    s = g.apply(s, ("scratch", "yahtzee", (2, 3, 4)), rng)
     p = s.players[seat]
-    assert len(p.action) == 5 and p.lower == 0
+    assert sorted(v for _, v in p.action) == [4, 5, 6] and p.lower == 0
+    assert len(p.nxt) == 5 + 2  # the two dice not kept go to Staging
     ev = [e for e in s.log if e[0] == "score"][-1]
-    assert ev[8] == 1 and ev[7] == 5  # voluntary, 5 Action dice
-
-
-def test_scrapper_keep_3_option_and_choice_of_dice():
-    s, rng, seat = to_score(D(1, 2, 3, 4, 6), jokers=("scrapper",), scrapper_keep=3)
-    sc = [a for a in g.legal(s) if a[0] == "scratch" and a[1] == "ones"]
-    assert len(sc) == 10 and all(len(a[2]) == 3 for a in sc)  # C(5,3) distinct subsets
+    assert ev[8] == 1 and ev[7] == 3  # voluntary, 3 Action dice
+    s2, rng2, _ = to_score(D(2, 3, 4, 5, 6), jokers=("scrapper",))
     with pytest.raises(ValueError):
-        g.apply(s, ("scratch", "ones", (0, 1, 2, 3)), rng)  # 4 dice > keep 3
-    s = g.apply(s, ("scratch", "ones", (2, 3, 4)), rng)
-    assert sorted(v for _, v in s.players[0].action) == [3, 4, 6]
-    assert len(s.players[0].nxt) == 5 + 2  # the two dice not kept go to Staging
+        g.apply(s2, ("scratch", "ones", (0, 1, 2, 3)), rng2)  # 4 dice > keep 3
 
 
-@pytest.mark.parametrize(("rule", "cap"), [("plus1", 1), ("plus2", 2), ("all", 99)])
-def test_voluntary_scratch_rules_cap_kept_dice(rule, cap):
-    s, rng, seat = to_score(D(1, 2, 3, 4, 6), scratch_rule=rule)
+def test_scrapper_keep_2_option_and_choice_of_dice():
+    s, rng, seat = to_score(D(1, 2, 3, 4, 6), jokers=("scrapper",), scrapper_keep=2)
     sc = [a for a in g.legal(s) if a[0] == "scratch" and a[1] == "ones"]
-    assert sc and all(len(a[2]) == min(cap, 5) for a in sc)
-    assert g.scratch_cap(s.cfg, s.players[0], True) == cap
+    assert len(sc) == 10 and all(len(a[2]) == 2 for a in sc)  # C(5,2) distinct subsets
+    with pytest.raises(ValueError):
+        g.apply(s, ("scratch", "ones", (0, 1, 2)), rng)  # 3 dice > keep 2
+    s = g.apply(s, ("scratch", "ones", (3, 4)), rng)
+    assert sorted(v for _, v in s.players[0].action) == [4, 6]
+    assert len(s.players[0].nxt) == 5 + 3
 
 
-def test_plus1_scrapper_raises_cap_to_two():
-    s, rng, seat = to_score(D(1, 2, 3, 4, 6), scratch_rule="plus1", jokers=("scrapper",))
-    assert g.scratch_cap(s.cfg, s.players[0], True) == 2
-    assert g.scratch_cap(s.cfg, replace(s.players[0], jokers=()), True) == 1
+def test_scrapper_applies_to_a_forced_zero_too():
+    s, rng, seat = to_score(D(2, 3, 4, 5, 6), jokers=("scrapper",), open_cats=("ones", "yahtzee"))
+    sc = [a for a in g.legal(s) if a[0] == "scratch"]
+    assert sc and all(len(a[2]) == 3 for a in sc)
+    s = g.apply(s, sc[0], rng)
+    ev = [e for e in s.log if e[0] == "score"][-1]
+    assert ev[8] == 2 and ev[7] == 3  # forced zero; the Scrapper dice stay Action dice
 
 
-def test_scrapper_joker_does_nothing_under_plus2():
-    s, rng, seat = to_score(D(1, 2, 3, 4, 6), scratch_rule="plus2", jokers=("scrapper",))
-    assert g.scratch_cap(s.cfg, s.players[0], True) == 2
+def test_base_scratch_cap_is_forced_zero_only():
+    s, rng, seat = to_score(D(1, 2, 3, 4, 6))
+    p = s.players[0]
+    assert g.scratch_cap(s.cfg, p, True) is None and g.scratch_cap(s.cfg, p, False) == 0
+    sp = replace(p, jokers=("scrapper",))
+    assert g.scratch_cap(s.cfg, sp, True) == 3 and g.scratch_cap(s.cfg, sp, False) == 3
+    assert g.scratch_cap(g.make_config(1, scrapper_keep=2), sp, True) == 2
 
 
 def test_forced_zero_counts_chips_first():
@@ -459,6 +494,13 @@ def test_wild_ones_joker_scores_yahtzee():
     assert ("score", "yahtzee", (1, 1, 3, 3, 3)) in g.legal(s)
     s = g.apply(s, ("score", "yahtzee", (1, 1, 3, 3, 3)), rng)
     assert s.players[0].lower == 50
+
+
+def test_wild_ones_three_kind_scores_copied_face_through_apply():
+    s, rng, seat = to_score(D(6, 6, 1, 1, 4), jokers=("wild_ones",))
+    assert g.action_points(s, ("score", "three_kind", (1, 1, 4, 6, 6))) == 28
+    s = g.apply(s, ("score", "three_kind", (1, 1, 4, 6, 6)), rng)
+    assert s.players[0].lower == 28 and s.players[0].action == ()
 
 
 def test_joker_score_attribution_and_action_dice_bonus():
@@ -553,21 +595,23 @@ def test_shared_spaces_never_bump():
 
 
 # ---- pull cost
-def test_pull_min_bids_by_cost_option():
+def test_pull_min_bid_default_and_option():
     s, rng = to_place({0: D(2, 3), 1: D(1)})
     assert dict(g.open_spaces(s, 0))["upgrade_pull"] == 14
     assert ("place", "upgrade_pull", (0, 1)) not in g.legal(s)
-    for pc, bid in (("flat16", 16), ("flat12", 12), ("escalate", 12), ("none", 0)):
-        s2, _ = to_place({0: D(2)}, pull_cost=pc)
-        assert dict(g.open_spaces(s2, 0))["upgrade_pull"] == bid
+    s2, _ = to_place({0: D(2)}, pull_min_bid=16)
+    assert dict(g.open_spaces(s2, 0))["upgrade_pull"] == 16
 
 
 def test_deep_pockets_discounts_pull_bids_and_raises_max():
     s, rng = to_place({0: D(5, 5)}, jokers={0: ["deep_pockets"]})
-    assert dict(g.open_spaces(s, 0))["upgrade_pull"] == 10  # 14 - 4
-    assert ("place", "upgrade_pull", (0, 1)) in g.legal(s)
-    s2, _ = to_place({0: D(2)}, jokers={0: ["deep_pockets"]}, pull_cost="none")
-    assert dict(g.open_spaces(s2, 0))["upgrade_pull"] == 0  # never negative
+    assert dict(g.open_spaces(s, 0))["upgrade_pull"] == 11  # 14 - 3
+    assert ("place", "upgrade_pull", (0, 1)) not in g.legal(s)  # 10 < 11
+    for d, need in ((2, 12), (4, 10)):
+        s2, _ = to_place({0: D(5, 5)}, jokers={0: ["deep_pockets"]}, dp_discount=d)
+        assert dict(g.open_spaces(s2, 0))["upgrade_pull"] == need
+    s2, _ = to_place({0: D(6, 6)}, jokers={0: ["deep_pockets"]}, pull_min_bid=16)
+    assert dict(g.open_spaces(s2, 0))["upgrade_pull"] == 13
     # at Pull 7 the space is closed, except for Deep Pockets (max 8)
     s3, _ = to_place({0: D(6, 6, 6)})
     s3 = g._set(s3, 0, replace(s3.players[0], pull=7))
@@ -578,36 +622,38 @@ def test_deep_pockets_discounts_pull_bids_and_raises_max():
     assert s4.players[0].pull == 8 and g.pull_eff(s4.players[0]) == 8
 
 
-def test_escalate_counts_upgrades_bought():
-    s, rng = to_place({0: D(6, 6, 6)}, pull_cost="escalate")
-    assert dict(g.open_spaces(s, 0))["upgrade_pull"] == 12
-    s = finish(place(s, rng, "upgrade_pull", [0, 1]), rng)
-    assert s.players[0].pull == 6 and s.players[0].upgrades == 1
-    p = replace(s.players[0], hand=(), action=D(6, 6, 6))
-    s2, _ = to_place({0: D(6, 6, 6)}, pull_cost="escalate")
-    s2 = g._set(s2, 0, replace(s2.players[0], upgrades=1, pull=6))
-    assert dict(g.open_spaces(s2, 0))["upgrade_pull"] == 16
-    s2 = g._set(s2, 0, replace(s2.players[0], upgrades=2, jokers=("deep_pockets",)))
-    assert dict(g.open_spaces(s2, 0))["upgrade_pull"] == 16  # 12 + 8 - 4
-    assert p.upgrades == 1
+def test_losing_deep_pockets_lowers_pull_to_the_cap():
+    s, rng = shop_state({0: D(6)}, row=("topsy",))
+    s = g._set(
+        s, 0, replace(s.players[0], jokers=("deep_pockets", "kinfolk", "tinker", "odd_job"), pull=8)
+    )
+    s = finish(place(s, rng, "card:topsy", [0]), rng)
+    assert ("take", "deep_pockets") in g.legal(s)
+    s2 = g.apply(s, ("take", "deep_pockets"), rng)
+    assert "deep_pockets" not in s2.players[0].jokers and s2.players[0].pull == 7
+    # discarding another joker leaves the Pull alone; Pull below the cap is untouched
+    s3 = g.apply(s, ("take", "odd_job"), rng)
+    assert s3.players[0].pull == 8
+    s4, rng = shop_state({0: D(6)}, row=("topsy",))
+    jk = ("deep_pockets", "kinfolk", "tinker", "odd_job")
+    s4 = g._set(s4, 0, replace(s4.players[0], jokers=jk, pull=6))
+    s4 = g.apply(finish(place(s4, rng, "card:topsy", [0]), rng), ("take", "deep_pockets"), rng)
+    assert s4.players[0].pull == 6
 
 
-def test_min_bid_cards_and_shared_shop():
+def test_min_bid_cards():
     s, rng = shop_state({0: D(2, 3), 1: D(1)})
     need = dict(g.open_spaces(s, 0))
     assert need["card:topsy"] == 5 and need["card:ladder"] == 9
     assert "shop" not in need
-    s, rng = shop_state({0: D(4)}, row=("ladder", "second_wind", "tinker"), shop_mode="shared")
-    assert dict(g.open_spaces(s, 0))["shop"] == 9  # cheapest card: a lone 4 cannot place
-    assert not [a for a in g.legal(s) if a[:2] == ("place", "shop")]
 
 
-def test_face_chip_gain_option_and_cap():
-    s, rng = to_place({0: D(6, 6)}, face_chip_gain=2)
+def test_face_chip_gains_one_and_caps():
+    s, rng = to_place({0: D(6, 6)})
     s = finish(place(s, rng, "face_chip", [0]), rng)
-    assert s.players[0].chips == 2
-    s, rng = to_place({0: D(6, 6)}, face_chip_gain=2)
-    s = replace(s, players=tuple(replace(p, chips=2) for p in s.players))
+    assert s.players[0].chips == 1
+    s, rng = to_place({0: D(6, 6)})
+    s = replace(s, players=tuple(replace(p, chips=3) for p in s.players))
     s = finish(place(s, rng, "face_chip", [0]), rng)
     assert s.players[0].chips == 3  # capped at chips_max
 
@@ -731,51 +777,7 @@ def test_single_player_seat_is_automatic():
     assert s.round == 1 and s.order == (0,) and s.players[0].bonus == 2
 
 
-def test_separate_seat_space_matches_0_2_0():
-    s, rng = to_place({0: D(1), 1: D(5)}, seat_space="separate")
-    s = place(s, rng, "cash_in", [0])
-    s = place(s, rng, "cash_in", [0])
-    s = finish(s, rng)
-    assert s.round == 1 and s.players[0].bonus == 0 and s.players[1].bonus == 2  # no seat step
-    s, rng = to_place({0: D(1), 1: D(5)}, seat_space="separate")
-    s = place(s, rng, "turn_order", [0])
-    s = place(s, rng, "turn_order", [0])
-    s = finish(s, rng)
-    assert s.tasks[0][0] == "seat" and g.current(s) == 1
-    s = g.apply(s, ("seat", 1), rng)
-    assert s.order == (0, 1) and s.players[1].bonus == 0
-
-
 # ---- shop (cards and shared)
-def test_shop_shared_highest_bid_first_row_not_refilled_between():
-    s, rng = shop_state({0: D(5), 1: D(6, 3)}, shop_mode="shared")
-    s = place(s, rng, "shop", [0])
-    s = place(s, rng, "shop", [0, 1])  # 6 + 3 = 9
-    s = finish(s, rng)
-    assert s.phase == "resolve" and g.current(s) == 1  # bid 9 buys first
-    legal = g.legal(s)
-    assert ("buy", "ladder", "") in legal and ("buy", "second_wind", "") in legal  # cost 9 <= 9
-    assert ("buy", "topsy", "") in legal and ("skip",) in legal
-    s = g.apply(s, ("buy", "ladder", ""), rng)
-    assert "ladder" not in s.row and len(s.row) == 2  # not refilled between buyers
-    assert g.current(s) == 0
-    assert [a for a in g.legal(s) if a[0] == "buy"] == [("buy", "topsy", "")]  # bid 5 < 9
-    s = g.apply(s, ("buy", "topsy", ""), rng)
-    assert s.players[1].jokers == ("ladder",) and s.players[0].jokers == ("topsy",)
-    assert len(s.row) == 3 and not [c for c in s.row if c in ("ladder", "topsy")]  # refilled after
-
-
-def test_shop_shared_nothing_affordable_and_ties():
-    s, rng = shop_state({0: D(6), 1: D(6)}, row=("topsy",), shop_mode="shared")
-    s = place(s, rng, "shop", [0])
-    s = place(s, rng, "shop", [0])
-    s = finish(s, rng)
-    assert g.current(s) == 0 and [a for a in g.legal(s) if a[0] == "buy"]  # tie: turn order
-    s = g.apply(s, ("buy", "topsy", ""), rng)
-    assert any(e[0] == "shopbuy" and e[3] == "" for e in s.log)  # 2nd buyer: empty row, skipped
-    assert s.round == 1
-
-
 def test_hold_limit_requires_discard_or_decline():
     s, rng = shop_state({0: D(6)}, row=("topsy",))
     s = g._set(s, 0, replace(s.players[0], jokers=("kinfolk", "tinker", "odd_job", "low_ball")))
@@ -867,13 +869,13 @@ def test_long_arms_raises_pull_costs_like_upgrade_pull():
 
 def test_long_arms_deep_pockets_discount_and_pull_max():
     s, rng = shop_state(
-        {0: D(5, 5)},
+        {0: D(5, 6)},
         board="jokers_only",
         row=("long_arms_1", "topsy"),
         n=1,
         jokers={0: ["deep_pockets"]},
     )
-    assert dict(g.open_spaces(s, 0))["card:long_arms_1"] == 10
+    assert dict(g.open_spaces(s, 0))["card:long_arms_1"] == 11
     s = g._set(s, 0, replace(s.players[0], pull=7))
     s = finish(place(s, rng, "card:long_arms_1", [0, 1]), rng)
     assert s.players[0].pull == 8
@@ -883,16 +885,16 @@ def test_long_arms_deep_pockets_discount_and_pull_max():
     assert "card:long_arms_1" not in dict(g.open_spaces(s, 0))
 
 
-def test_long_arms_escalate_price():
+def test_long_arms_copies_option_and_min_bid():
     s, rng = shop_state(
         {0: D(6, 6, 6)},
         board="jokers_only",
-        row=("long_arms_1", "long_arms_2"),
+        row=("long_arms_2", "long_arms_3"),
         n=1,
-        pull_cost="escalate",
+        long_arms_copies=3,
+        pull_min_bid=16,
     )
-    s = g._set(s, 0, replace(s.players[0], upgrades=1))
-    assert dict(g.open_spaces(s, 0))["card:long_arms_2"] == 16
+    assert dict(g.open_spaces(s, 0))["card:long_arms_3"] == 16
 
 
 def test_consumable_gain_die_respects_supply():
@@ -907,15 +909,13 @@ def test_consumable_gain_die_respects_supply():
 # ---- invariants
 CONFIGS = [
     {},
-    {"shop_mode": "shared"},
     {"board": "jokers_only"},
     {"jokers": "off"},
     {"action_phase": "off"},
-    {"seat_space": "separate", "pull_cost": "escalate", "face_chip_gain": 2},
-    {"scratch_rule": "plus1", "scrapper_keep": 3},
-    {"scratch_rule": "plus2", "dice_set": "none"},
-    {"scratch_rule": "all", "dice_set": "two", "board": "jokers_only"},
-    {"pull_cost": "none", "dice_set": "none", "board": "jokers_only"},
+    {"scrapper_keep": 2, "dp_discount": 2, "shop_row_4p": 4},
+    {"dp_discount": 4, "pull_min_bid": 16, "dice_set": "none"},
+    {"long_arms_copies": 3, "dice_set": "two", "board": "jokers_only"},
+    {"dice_set": "none", "board": "jokers_only", "scrapper_keep": 2},
 ]
 
 
@@ -969,7 +969,7 @@ def test_to_json_roundtrip_keys():
 
 
 @pytest.mark.parametrize("name", sorted(BOTS))
-@pytest.mark.parametrize("opts", [{}, {"board": "jokers_only", "scratch_rule": "plus1"}])
+@pytest.mark.parametrize("opts", [{}, {"board": "jokers_only", "scrapper_keep": 2}])
 def test_every_bot_plays_a_full_game_legally(name, opts):
     rng = random.Random(11)
     names = [name, "builder"]
@@ -1016,7 +1016,7 @@ def test_scrapper_gift_bot_scratches_and_forced_zero_is_rare_for_bots():
 def test_pull_value_bots_open_with_pull_and_rush_bids_whenever_affordable():
     s, rng = to_place({0: D(6, 6, 4)})
     p = s.players[0]
-    assert BOTS["builder"]().pull_v(s, p) == pytest.approx(6.2 * 12)
+    assert BOTS["builder"]().pull_v(s, p) == pytest.approx(PRIOR["pull"] * 12)
     rush = BOTS["rush_pull"]()
     a = rush.choose(s, None, rng)
     assert a[0] == "place" and a[1] == "upgrade_pull"

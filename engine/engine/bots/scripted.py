@@ -8,28 +8,37 @@ from collections import Counter
 
 from engine import game as g
 from engine.bots.common import est_cat, mean_face, plan_hold, weight
-from engine.game import CATS, CONS, DICE, JOKERS, LIM, ROUNDS, SPEC, fx
+from engine.game import CARDS, CATS, DICE, JOKERS, LIM, ROUNDS, SPEC, fx
 
-PIP_VALUE = 0.4  # points-equivalent of one bid pip left over after scoring (capped)
-PIP_CAP = 16
+PIP_VALUE = 0.4  # points-equivalent of one bid pip left over after scoring (capped); x core k
 LAM = 0.7  # opportunity cost weight on a box's expected value
 LAM_PIP = 0.3  # value of one pip when placing (best alternative use)
-ADD_V, CHIP_V, REMOVE_V, TURN_V, TRIM_V = 9.0, 5.0, 6.0, 1.0, 4.0
+CHIP_V, REMOVE_V, TRIM_V = 5.0, 6.0, 4.0
+# Scoring core (plan 004 M1): k = pip value multiplier, u = upper-box bias (points; "par" =
+# bonus-aware), c = pip cap, add_v = value of an Add die. CORE is overwritten in place by the
+# harness after stage 0 (workers receive it with each task); CORE003 is frozen.
+CORE003: dict = {"k": 1.0, "u": 0.0, "c": 16, "add_v": 9.0}
+CORE: dict = dict(CORE003)
 RUSH_MULT = 50.0  # rush_pull: Pull value multiplier (bids whenever affordable)
 DIE_W = {"d6hi": 2.0, "d6mid": 1.5, "d6even": 1.0, "d6odd": 0.5}
 TIER = {"common": 1, "uncommon": 2, "rare": 3}
 
-# Plan 003 M2 expected gift deltas (002 calibrated values for unchanged jokers), points per game
-# when held from round 1. "pull" = v_pull, points per Pull level per remaining round (M1).
-# Overridden by calibration (stage 1).
-PRIOR: dict = {
-    "second_wind": 12, "wild_ones": 6, "topsy": 15, "tinker": 21, "deep_pockets": 25,
-    "small_fry": 25, "ladder": 24, "even_steven": 16.5, "odd_job": 19, "pocket_money": 23,
-    "couples": 26, "low_ball": 5, "kinfolk": 20, "big_family": 20, "twin_triples": 11,
-    "straight_shooter": 21, "huge_straight": 12, "long_run": 13, "scrapper": 30, "pull": 6.2,
+# Joker values V, points per game when held from round 1. "pull" = v_pull, points per Pull level
+# per remaining round. PRIOR003 = plan 003 calibrated values (frozen 003 bots, and the start values
+# of the new core); PRIOR is overwritten in place by calibration (stage 0d).
+PRIOR003: dict = {
+    "second_wind": 10.1, "wild_ones": 2.0, "topsy": 9.5, "tinker": 13.2, "deep_pockets": 30.3,
+    "small_fry": 22.0, "ladder": 24.1, "even_steven": 10.1, "odd_job": 20.3, "pocket_money": 25.5,
+    "couples": 15.2, "low_ball": 5.0, "kinfolk": 21.0, "big_family": 17.6, "twin_triples": 8.0,
+    "straight_shooter": 20.4, "huge_straight": 9.8, "long_run": 16.3, "scrapper": 2.0, "pull": 5.61,
 }  # fmt: skip
+PRIOR: dict = dict(PRIOR003)
 # bot name -> joker (or "pull") given at setup; used by the harness for gift probes
-GIFTS = {"scratcher_gift": "scrapper", "gift_pull": "pull"}
+GIFTS = {
+    "scratcher_gift": "scrapper",
+    "gift_pull": "pull",
+    "gift_scrapper_dp": ("scrapper", "deep_pockets"),
+}
 GIFTS.update({f"gift_{j}": j for j in SPEC["jokers"]})
 SIX_DICE = {"big_family", "twin_triples", "huge_straight"}
 PAIRS = [
@@ -81,8 +90,12 @@ class Greedy:
     use_chips = True
     bar: str | None = None
     lazy = True  # harness may pass legal=None except for score/pull
+    core: dict = CORE  # scoring weights (shared, mutable); frozen bots point at CORE003
+    core_over: dict = {}  # per-bot weight overrides (ladder rungs, addv)
+    prior: dict = PRIOR  # joker values V
 
     def __init__(self) -> None:
+        self.w = {**self.core, **self.core_over}
         self.info: dict | None = None
         self.target = ""
         self.target_round = -1
@@ -200,20 +213,20 @@ class Greedy:
 
     # ---- joker values (greedy: tier)
     def jv(self, s, p, cid, disc) -> float:
-        if cid in CONS:
+        if cid in CARDS:
             return 1.0
         return float(TIER[JOKERS[cid]["tier"]])
 
     def card_net(self, s, p, cid) -> tuple:
         """(net value, discard id) of acquiring cid now."""
         v = self.jv(s, p, cid, 0)
-        if cid in CONS or len(p.jokers) < g.jokers_limit(s.cfg):
+        if cid in CARDS or len(p.jokers) < g.jokers_limit(s.cfg):
             return v, ""
         worst = min(p.jokers, key=lambda j: self.jv(s, p, j, 0))
         return v - self.jv(s, p, worst, 0), worst
 
     # ---- placement (greedy: fixed rank, minimal dice)
-    RANK = ("shop", "card", "upgrade_pull", "add_die", "face_chip", "remove_die", "turn_order")
+    RANK = ("card", "upgrade_pull", "add_die", "face_chip", "remove_die")
 
     def _place(self, s, seat, p):
         vals = [v for _, v in p.action]
@@ -225,12 +238,7 @@ class Greedy:
             for key, need in spaces:
                 if g._name(key) != nm:
                     continue
-                if nm == "shop":
-                    cid = self._best_affordable(s, p, sum(vals))
-                    if not cid:
-                        continue
-                    need = max(need, g.card_cost(s.cfg, cid, p))
-                elif nm == "card":
+                if nm == "card":
                     if self.card_net(s, p, key[5:])[0] <= 0:
                         continue
                 elif nm == "remove_die" and not self._want_remove(p):
@@ -245,12 +253,6 @@ class Greedy:
                 if i < len(keys):
                     return ("place", key, canon(p.action, sums[keys[i]][1]))
         return ("pass",)
-
-    def _best_affordable(self, s, p, total):
-        c = [
-            x for x in s.row if g.card_cost(s.cfg, x, p) <= total and self.card_net(s, p, x)[0] > 0
-        ]
-        return max(c, key=lambda x: self.card_net(s, p, x)[0]) if c else None
 
     def _want_remove(self, p) -> bool:
         pool = list(p.current + p.nxt + tuple(t for t, _ in p.action))
@@ -270,14 +272,6 @@ class Greedy:
             return ("gain", self._gain(s, p, {a[1] for a in legal}))
         if kind == "drop":
             return self._drop(s, p)
-        if kind == "buy":
-            best, bn, bd = None, 0.0, ""
-            for cid in s.row:
-                if g.card_cost(s.cfg, cid, p) <= t[2]:
-                    n, d = self.card_net(s, p, cid)
-                    if n > bn:
-                        best, bn, bd = cid, n, d
-            return ("buy", best, bd) if best else ("skip",)
         if kind == "take":
             n, d = self.card_net(s, p, t[2])
             return ("take", d) if n > 0 else ("skip",)
@@ -307,9 +301,9 @@ class Builder(Greedy):
     scratcher = False
     tag: str | None = None  # archetype tag (arch_*)
     tag_mult = 2.0
-    kappa_mult = 1.0
+    kappa_mult = 1.0  # frozen 003 arch_small only
     gain_pref: tuple = ()
-    upper_bias = 0.0
+    upper_bias = 0.0  # frozen 003 arch_upper only
     remove_variants = False
     combos = False  # drafter extras
     denial = False
@@ -322,18 +316,33 @@ class Builder(Greedy):
         """Value of Pull +1 now: v_pull x rounds left after this one (plan 003 M1)."""
         if p.pull >= g.pull_max_for(p):
             return 0.0
-        v = PRIOR["pull"] * max(0, ROUNDS - 1 - s.round)
+        v = self.prior["pull"] * max(0, ROUNDS - 1 - s.round)
         return v * (RUSH_MULT if self.rush else 1.0)
 
     # ---- scoring
     def _bid_value(self, s, p, bid: int) -> float:
-        return PIP_VALUE * min(bid, PIP_CAP)
+        return PIP_VALUE * self.w["k"] * min(bid, self.w["c"])
 
     def _bias(self, s, p, cat, pts, commit) -> float:
         b = 0.0
-        if self.upper_bias and cat in g.UPPER:
+        if cat in g.UPPER:
+            u = self.w["u"]
+            if u == "par":
+                b += self._par_bias(p, cat, pts)
+            else:
+                b += u
             b += self.upper_bias
         return b
+
+    def _par_bias(self, p, cat, pts) -> float:
+        """Bonus-aware upper bias beta x (pts - par), while the bonus is unmet and reachable."""
+        thr, bonus = g.ub_rule(p)
+        if p.upper >= thr:
+            return 0.0
+        room = sum(5 * g.CAT[c]["face"] for c in g.UPPER if g.open_boxes(p, c) > 0)
+        if p.upper + room < thr:
+            return 0.0
+        return (bonus / thr) * (pts - thr * g.CAT[cat]["face"] / 21)
 
     def _eval_hand(self, s, p, hand):
         if self.scratcher and s.round < 4:
@@ -361,7 +370,7 @@ class Builder(Greedy):
         for j in p.jokers:
             t = JOKERS[j]["tag"]
             if t != "flex":
-                tv[t] += PRIOR.get(j, 10)
+                tv[t] += self.prior.get(j, 10)
                 tagged += 1
         if self.lock is None and tagged >= 2:
             self.lock = max(tv, key=tv.get)
@@ -369,16 +378,16 @@ class Builder(Greedy):
 
     def jv(self, s, p, cid, disc) -> float:
         rl = max(0, ROUNDS - 1 - s.round) / ROUNDS
-        if cid in CONS:
-            eff = CONS[cid]["effect"]
+        if cid in CARDS:
+            eff = CARDS[cid]["effect"]
             if "gain_die" in eff:
                 t = eff["gain_die"]
-                v = ADD_V * (1.3 if t in self.gain_pref[:1] else 1.0)
+                v = self.w["add_v"] * (1.3 if t in self.gain_pref[:1] else 1.0)
                 return v * rl
             if "pull" in eff:
                 return self.pull_v(s, p)
             return TRIM_V * rl
-        v = PRIOR[cid] * rl * (2.5 if self.rush and cid == "deep_pockets" else 1.0)
+        v = self.prior[cid] * rl * (2.5 if self.rush and cid == "deep_pockets" else 1.0)
         if cid in SIX_DICE:
             exp = g.pull_eff(p) + (
                 0.8 if s.cfg.board == "spaces" and p.pull < g.pull_max_for(p) else 0
@@ -397,7 +406,7 @@ class Builder(Greedy):
 
     def card_net(self, s, p, cid) -> tuple:
         net, d = super().card_net(s, p, cid)
-        if self.denial and s.cfg.n >= 3 and cid not in CONS and net > 0:
+        if self.denial and s.cfg.n >= 3 and cid not in CARDS and net > 0:
             best = 0.0
             for q in s.players:
                 if q is not p and len(q.jokers) < g.jokers_limit(s.cfg) + 1:
@@ -455,54 +464,18 @@ class Builder(Greedy):
 
     # ---- placement core
     def _space_v(self, s, p, key, name, rlf, pool) -> float:
-        cfg = s.cfg
         if name == "add_die":
-            return ADD_V * rlf * (0.4 if pool >= 14 else 1.0)
+            return self.w["add_v"] * rlf * (0.4 if pool >= 14 else 1.0)
         if name == "face_chip":
             room = g.chips_cap(p) - p.chips
-            return CHIP_V * rlf * min(cfg.face_chip_gain, room) if room > 0 else 0.0
+            return CHIP_V * rlf * min(g.CHIP_GAIN, room) if room > 0 else 0.0
         if name == "remove_die":
             return REMOVE_V * rlf if self._want_remove(p) else 0.0
         if name == "upgrade_pull":
             return self.pull_v(s, p)
-        if name == "turn_order":
-            return TURN_V + (0.6 if cfg.n >= 3 else 0.0)
         if name == "card":
             return max(0.0, self.card_net(s, p, key[5:])[0])
         return 0.0
-
-    def _shop_val(self, s, seat, p, b: int, exclusive: bool) -> float:
-        cfg = s.cfg
-        vs = sorted(
-            (self.card_net(s, p, c)[0] for c in s.row if g.card_cost(cfg, c, p) <= b), reverse=True
-        )
-        vs = [v for v in vs if v > 0]
-        if not vs:
-            return 0.0
-        k = 1.0
-        if exclusive:
-            return vs[0]
-        oi = {x: i for i, x in enumerate(s.order)}
-        for sd, d in s.board.get("shop", ()):
-            ob = g.dice_bid(d)
-            if sd != seat and (ob > b or (ob == b and oi[sd] < oi[seat])):
-                k += 1
-        if self.combos:
-            later = 0
-            for o, q in enumerate(s.players):
-                if o == seat or q.passed or not q.action:
-                    continue
-                if any(sd == o for sd, _ in s.board.get("shop", ())):
-                    continue
-                if g.dice_bid(q.action) > b:
-                    later += 1
-            k += 0.4 * later
-        i = int(k) - 1
-        if i >= len(vs):
-            return 0.0
-        fr = k - int(k)
-        nxt = vs[i + 1] if i + 1 < len(vs) else 0.0
-        return vs[i] * (1 - fr) + nxt * fr
 
     def _place(self, s, seat, p):
         cfg = s.cfg
@@ -543,29 +516,17 @@ class Builder(Greedy):
                 continue
             shared = g.is_shared(cfg, name)
             bs = []
-            if name == "shop":
-                for c in s.row:
-                    cost = max(g.card_cost(cfg, c, p), need)
-                    b = level(cost)
-                    if b is not None and b not in bs:
-                        bs.append(b)
-            else:
-                b = level(need)
-                if b is not None:
-                    bs.append(b)
-                    if not shared and b <= opp:
-                        sf = level(opp + 1)
-                        if sf is not None and sf != b:
-                            bs.append(sf)
+            b = level(need)
+            if b is not None:
+                bs.append(b)
+                if not shared and b <= opp:
+                    sf = level(opp + 1)
+                    if sf is not None and sf != b:
+                        bs.append(sf)
             for b in bs:
-                if name == "shop":
-                    gv = self._shop_val(s, seat, p, b, not shared)
-                else:
-                    gv = self._space_v(s, p, key, name, rlf, pool)
+                gv = self._space_v(s, p, key, name, rlf, pool)
                 if gv <= 0:
                     continue
-                if name == "turn_order" and any(c for c in s.row if self.card_net(s, p, c)[0] > 5):
-                    gv += 1.0
                 net = gv * pk(shared, b) - lam_pip * b
                 cands.append((net, gv, ("place", key, canon(hand, sums[b][1])), key))
                 gross_by_key[key] = max(gross_by_key.get(key, 0.0), gv)
@@ -597,28 +558,11 @@ class Builder(Greedy):
                 return ("place", key, tuple(range(len(vals))))
         return ("pass",)
 
-    def _resolve(self, s, seat, p, t):
-        if t[0] == "buy":
-            best, bn, bd = None, 0.0, ""
-            for cid in s.row:
-                if g.card_cost(s.cfg, cid, p) <= t[2]:
-                    n, d = self.card_net(s, p, cid)
-                    if n > bn:
-                        best, bn, bd = cid, n, d
-            if self.target and self.target not in s.row:
-                self.events.append(("snipe",))
-                self.target = ""
-            return ("buy", best, bd) if best else ("skip",)
-        return super()._resolve(s, seat, p, t)
-
-
 class GreedyPlus(Builder):
-    name = "greedy+"
-    lam = 0.0
-    kappa = 0.0
+    """New core with kappa 0 (plan 004 C4): no pip value; keeps upper mode, action logic, V."""
 
-    def _bid_value(self, s, p, bid: int) -> float:
-        return 0.0
+    name = "greedy+"
+    kappa = 0.0
 
 
 class Drafter(Builder):
@@ -631,22 +575,48 @@ def _variant(base: type, nm: str, **attrs) -> type:
     return type(nm, (base,), {"name": nm, **attrs})
 
 
+# Archetype probes: new core + joker / die preferences only (plan 004 C3). The 003 definitions
+# (own pip / upper deltas on the 003 core) are frozen as *_003 references (A41).
 ARCH = {
-    "arch_small": dict(tag="small", kappa_mult=1.6, gain_pref=("d6odd",)),
+    "arch_small": dict(tag="small", gain_pref=("d6odd",)),
     "arch_kinds": dict(tag="kinds", rush=True, gain_pref=("d6even", "d6odd")),
     "arch_straights": dict(tag="straights", rush=True, gain_pref=("d6mid",), remove_variants=True),
-    "arch_upper": dict(tag="upper", upper_bias=3.0, gain_pref=("d6hi",)),
+    "arch_upper": dict(tag="upper", gain_pref=("d6hi",)),
 }
+FROZEN = dict(core=CORE003, prior=PRIOR003)  # plan 003 bots: k 1, u 0, c 16, ADD_V 9, 003 V
+LADDER_K = (1.0, 1.3, 1.6, 2.0)
+LADDER_C = (16, 24)
+LADDER_U = (0.0, 1.5, 3.0, "par")
+
+
+def ladder_name(k, u, c) -> str:
+    return f"ladder_k{k:g}_u{u if u == 'par' else format(u, 'g')}_c{c}"
+
+
 BUILDERS: dict = {
     "greedy": Greedy,
     "greedy+": GreedyPlus,
     "builder": Builder,
     "drafter": Drafter,
+    "drafter003": _variant(Drafter, "drafter003", **FROZEN),
+    "arch_small003": _variant(
+        Builder, "arch_small003", tag="small", kappa_mult=1.6, gain_pref=("d6odd",), **FROZEN
+    ),
+    "arch_upper003": _variant(
+        Builder, "arch_upper003", tag="upper", upper_bias=3.0, gain_pref=("d6hi",), **FROZEN
+    ),
     "rush_pull": _variant(Drafter, "rush_pull", rush=True),
     "scratcher": _variant(Drafter, "scratcher", scratcher=True),
 }
 for _n, _a in ARCH.items():
     BUILDERS[_n] = _variant(Builder, _n, **_a)
+for _k in LADDER_K:
+    for _c in LADDER_C:
+        for _u in LADDER_U:
+            _nm = ladder_name(_k, _u, _c)
+            BUILDERS[_nm] = _variant(Drafter, _nm, core_over={"k": _k, "u": _u, "c": _c})
+for _v in (0, 3, 6):
+    BUILDERS[f"addv{_v}"] = _variant(Drafter, f"addv{_v}", core_over={"add_v": float(_v)})
 for _sp in [*SPEC["spaces"], "card"]:
     BUILDERS[f"bar_{_sp}"] = _variant(Drafter, f"bar_{_sp}", bar=_sp)
 for _d in DICE:
@@ -655,4 +625,5 @@ for _d in DICE:
 for _j in SPEC["jokers"]:
     BUILDERS[f"gift_{_j}"] = _variant(Builder, f"gift_{_j}")
 BUILDERS["gift_pull"] = _variant(Builder, "gift_pull")
+BUILDERS["gift_scrapper_dp"] = _variant(Builder, "gift_scrapper_dp")
 BUILDERS["scratcher_gift"] = _variant(Drafter, "scratcher_gift", scratcher=True)
