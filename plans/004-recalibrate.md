@@ -1,5 +1,5 @@
 # 004 — Dieabolical: bot recalibration, Deep Pockets / Wild Ones / Scrapper
-Status: sim | Rules: 0.3.0 → 0.4.0 | Date: 2026-12-06
+Status: sim-review | Rules: 0.3.0 → 0.4.0 | Date: 2026-12-06
 
 ## Goal
 Recalibrate the bots' scoring weights so the main drafter is the strongest bot, then re-measure the 0.3.0 board and fix the remaining joker outliers (Deep Pockets must-buy, Wild Ones dead, Scrapper unjudged). Settle the variant dice.
@@ -167,5 +167,78 @@ Recommendation first. Asked at the proposal gate.
 - 2026-12-06 user (proposal gate): approved. Q1 a (all seeds as drafted), Q2 a (Deep Pockets uncommon 9, d3; sweep order 3 → 2 → 4), Q3 a (strict A34 rule), Q4 a (archetypes drop scoring tweaks; 003 versions as references).
 
 ## Results
+Source: `sim/reports/004.md` (rules 0.4.0, seed 1, 152 configs / 391k games, 21.8 min on 8 workers, scale 1.0, contingency not triggered). Verdicts are the designer's. † = verdict limited by bot policy, not only the rules (see S2).
+
+**Per assumption** (2p / 4p)
+| id | verdict | numbers | note |
+|---|---|---|---|
+| A40 | PASS, **unbracketed** | k 2, u 3, c 24: 83.7 / 69.0% vs drafter003 (pred. 58–65 / 29–34) | Best rung sits on the grid edge on all 3 axes (S1). Winner's curse as C1 predicted: 0a 86.7 → 0b 83.7 (−3.0pp) |
+| A41 | PASS | arch_small003 20.2 / 6.7%, arch_upper003 26.0 / 9.2% | **S1 of plan 003 closed** |
+| A42 | FAIL (dead space) | ADD_V 0 / 3 / 6: 52.6 / 52.7 / 51.3%; adopted 3. Add die pick 5.0 / **3.3%**; bar cost 0.0 / −0.3pp | ADD_V 0 ≈ 3: a die is worth ≈0 (4th plan in a row). Feeds A34 |
+| A1 | FAIL | drafter–greedy+ **92.7%** (55–75; 003 68.1) | greedy+ = core with kappa 0. Scoring skill no longer offsets board skill (S1) |
+| A1b | FAIL | board **+78.6 / +66.1%** (30–55; 003 +40 / +37): 384 / 359 vs off 215 / 216 | Same signal. Q4 |
+| A2 | PASS | Action die 87.1 / 82.9%; box ≠ max **27.8%** (003 11.6) | Score-vs-act is live: plan 003's A2 miss is fixed |
+| A3 | FAIL (minor spaces) | picks: Add 5.0 / 3.3, Remove **2.5 / 0.9**, Cash in 41 / 46 ✓. Ablation 2p (4p): card +19.8 (+12.2), Pull +45.8 (+24.6), Cash in +3.4 (+4.7), chip **+0.2** (+3.0), Add **0.0 (−0.3)**, Remove **−1.0 (−1.4)** | Majors fine; no space ≤ −2pp. Add / Remove are dead. Face chip is weak at 2p |
+| A4 / A35 | PASS (2p at the edge) | pick 12.0 / 12.6%; rush 50.8 / 25.2%; first = Pull **48.4** / 35.3% (≤50; 003 20); at max r13 51.4 / 42.4% | The pip-heavy core races to Pull. S0 2p first = Pull 51.7% ✗ |
+| A5 / A6 / A14 | PASS | 100 / 100%; seats 50.5 / 49.5, 23.8–26.6%; edges ≤2.5pp | |
+| A7 | PASS | leader r7 62.9 / 40.2% vs off 72.1 / 53.7% | The board still damps snowballing (−9 / −14pp) |
+| A8 | PASS | bumped 23.0% | |
+| A9b | FAIL | copies 2: Pull r13 5.48 / 5.39; copies 3: **5.66 / 5.56** (≥5.8); consumables 31 / 36% ✓ | J passes 31 / 35 rows vs S 29. **A9b is the only blocker to J ≥ S** |
+| A10 | PASS | dice p95 12, chips p95 8, stock-out 0% everywhere; variant supply p95 2–4 of 6–7 | Supply 7 is not needed |
+| A11 | FAIL (dead) | keep 3: gift −0.6, scratcher −46.9; keep 2: −2.6 / −113.6; 0 buys | Structural, not policy (S3). Q2 |
+| A12 | PASS | boxes p50 4; kickers 0–4; jokers changing a decision p50 0; turns/pr 1.39 / 1.45, p90 2; 4.8 turns/round; re-joins 0.12 / 0.60 | |
+| A13 | PASS | arch_small 47.2 / 22.6% | Plan 003's 4p miss (35.3%) was the bot weights, as diagnosed |
+| A15 | FAIL † (8 of 19) | Out of band: Wild Ones **−11.5**, Couples **−8.0**, Tinker −0.7, Scrapper −0.6, Low Ball +0.7, Second Wind +1.9, Topsy +2.6, Big Family +20.0 (edge). Tier means 6.2 < 10.1 (order ✓, both below band). gift_pull +50.4 → v_pull 3.87 | 7 of the 8 are option / decision jokers. The gift reference rose 68 pts (S2) |
+| A44 | PASS | d3 +18.2, 4p buy 76.7% (d2 +12.2, d4 +27.0, all pass) | **Deep Pockets fixed. Default d3 (plan rule).** Close `dp_discount` |
+| A45 | FAIL | Wild Ones −11.5, buy 12.1%; ad-hoc best policy (hold blind to wilds) +1.4 | Below +5 under every policy tried. Pre-registered rule: cut. Q3 |
+| A46 | PASS | Scrapper + Deep Pockets +19.2 ≤ 27.6 | |
+| A16 | FAIL † | dead: Second Wind 2%, Tinker 0, Couples 0, Scrapper 0, Low Ball 7%. Must-buy (4p): **Big Family 95%**, Huge Straight 89%, Twin Triples 86% | Dead cards are partly self-fulfilling (V floor 2 → never bought). The live cards absorb the buys |
+| A17 | PASS | max Huge Straight +5.7pp | |
+| A18 | FAIL 2p (narrow) / PASS 4p | entropy 0.922 / 0.970; 2p kinds **42%** (≤40) | Kinds pulled up by the two must-buy kinds commons |
+| A19 / A20 | PASS | by intent 45–53 / 24–27%; arch kinds / straights / upper 50.8 / 53.3 / 54.1%, 24.8 / 27.0 / 27.8% | Plan 003's arch_upper 66.7% was the bot weights, as diagnosed |
+| A21–A23 | PASS | 4p distinct 2.99, all-same 0%; cosine 0.731 / 0.790 vs 0.936 / 0.911; combo 80 / 52%, edge +10.9 / +4.7pp | Asymmetry holds |
+| A24 | PASS 2p / FAIL 4p (narrow) | 4p card pick 14.7% (≥15), jokers/pg 2.63 (≥3) | |
+| A26 | PASS | snipe 6.2 / 28.9%; first-buyer +4.9 / +3.7pp | Plan 003's narrow miss is fixed |
+| A43 | keep row 3 | row 4: pick 15.8%, jokers/pg 2.81 (A24 still ✗), snipe 25.4%, archetype move ≤1.6pp | Plan rule → 3. Close `shop_row_4p` |
+| A28 | J < S (A9b only) | S 29, S0 30, S2 29, J 31 of 35 | |
+| A29–A31 | PASS | stacks 1.39 / 1.45, ≥2 31 / 30%; dice/stack 1.7 / 1.8; filler 2.2 / 5.4% | |
+| A32 | FAIL (narrow) | ≥2 targets 62.5 / 74.2% (≥75); S0 **24.4** / 64.4% | S's figure counts Add / Remove as "good" targets because the bots value them, yet the ablations put both at ≈0 |
+| A34 | mechanical: keep four. **Designer: cut** | S0 vs S: entropy +0.008 / 0.000, cosine +0.008 / −0.001, distinct +0.02 / 0, all-same −2.1 / 0pp, \|A13\| 3.8 / 1.9pp, rows 30 vs 29: **all ✓**. Fails only "A1b(S0) in band": 78.7 / 66.1% vs **S 78.6 / 66.1%** | The guard fails on S identically, so it cannot discriminate (same trap as plan 003's A13 guard). Q1 |
+| A25 | PASS | 21.8 min | |
+
+**Surprises**
+- **S1 Everything that pays the board wins, and the ladder found no ceiling.** All three axes peak at the edge: k 2 (pip value 0.8 pt), c 24, u 3. Upper-box bias likely works through the board too: Ones and Twos commit few dice, so more dice become Action dice. `par` lost at every (k, c), e.g. 74.6 vs 86.7% at k 2 / c 24. A1 (92.7%), A1b (+79%), first = Pull 48% (003: 20%) and box ≠ max 28% all point the same way. The best line found is "commit as little as possible, flood the board". This may be a degenerate line or simply where the game's skill lies; 004 cannot tell which until the optimum is bracketed. A7, A13 and A19–A23 all pass, so the board line does not kill interaction or variety.
+- **S2 Option jokers read low because of the bot policy.** A joker that only adds an option (an extra roll, a flip, a free chip, an extra box, wild 1s) has Δ ≥ 0 under rational play. Measured: Wild Ones −11.5, Couples −8.0, Tinker −0.7 are negative, and Second Wind is +1.9 (003: +10.1) for a 4th roll. Causes in `engine/bots/common.py`:
+  - `P_HIT` / `est_cat` are fixed tables: they ignore extra rolls, flips and wilds.
+  - `plan_hold` chases one target and never values the pips of dice it does not hold.
+  - The new core sets the gift reference 68 pts higher, so a mis-pursued pattern costs more.
+  Passive jokers that add points or boxes moved the other way (Big Family +9.7 → +20.0, Huge Straight +5.4 → +12.0) because Pull is higher (r13 6.67). The drafter's combo / denial / lock layer is worth ≈0 on the new core (vs builder 49.5%), so there is currently no bot smarter than builder.
+- **S3 Scrapper is dominated by design.** Scoring a cheap box already turns most dice into Action dice: Ones commits only the 1s, and Chance can commit 1 die. A voluntary scratch gives ≤3 Action dice and loses the box. So Scrapper pays only when every cheap box is gone, and that is rare. A better policy cannot fix this. Third plan in a row with Scrapper unresolved (0.2.0 exploit, 003 policy artefact, 004 dead).
+- S4 Calibration was a single pass: 0a–0d used plan 003 V, stage 1 the 0d V. Pass 0 → 1 moved mirror scores −4.5 / −6.8 and jokers held −0.36 / −0.38. That is not converged, and it matters most for the cards at the V floor.
+- S5 J is one metric from promotion: it passes 31 rows vs S 29 and all required rows; only A9b blocks it.
+- S6 Face chip gain is an engine constant (`CHIP_GAIN`), not a spec key. That breaks the single-source rule.
+
+**What worked:** the bot calibration closed plan 003's S1 (A13, A20, A41, A2), Deep Pockets (A44), seats, snowball damping, asymmetry and diversity at 4p, contest (A26), Pull price at 14 (no contingency), and runtime. **What didn't:** the optimum is unbracketed and the board dominates (A1 / A1b); option jokers can't be judged with the current hold / estimate policy (A15 / A16); Scrapper and Wild Ones are dead; Add / Remove die are dead spaces; the must-buy kinds / straights commons; J's Pull starvation.
+
+**Recommendation: iterate → 005 (rules 0.5.0).** Rule cuts that do not depend on bot policy go in now. Joker retunes wait until the policy is fixed, so they are measured rather than guessed.
+| # | change | key | measure / pass |
+|---|---|---|---|
+| 1 | **Bot stage 0, round 2.** Extend the ladder past the edge: k {2, 2.5, 3, 4} × c {24, 32, none} × u {3, 4.5, 6} = 36 rungs vs the 004 core. Confirm the top 4 as in 0b | `engine/bots` | Optimum is **interior** on every axis. If k 4 / c none still wins, report it as the S1 degenerate-line signal (feeds Q4) |
+| 2 | **Option-joker policy.** `est_cat` / P(hit) driven by rolls (Second Wind), flips (Topsy) and wilds; `plan_hold` values the pips of dice it releases; added boxes priced against the box they displace (13 rounds, 14+ boxes); chip use valued. Add one smarter bot, `mc`: 1-ply Monte Carlo over holds and box choice on the core's value function. It is the reference for the option-joker gift probes and plays one mirror | `engine/bots` | **New A47 rationality floor:** every option joker's gift Δ ≥ −2 (CI) under `mc`. New A48: `mc` vs drafter ≥55% (2p), else drafter stays main |
+| 3 | **Fixed-point calibration.** Run 0d twice (pass 2 on pass-1 V), then again if any \|ΔV\| > CI. Stage 0 probes use the 004 V, not plan 003's | sim | Report max \|ΔV\| per pass |
+| 4 | **Cut Wild Ones** (pre-registered rule; Q3). Remove the card and its README ruling | `jokers.wild_ones` | 18 jokers |
+| 5 | **Cut Scrapper** (Q2). `scratch` keeps only the base rule; drop `scrapper_keep` and the Scrapper rulings | `jokers.scrapper`, `scratch` | 17 jokers: 8 common, 9 uncommon after #7 |
+| 6 | **Cut the variant dice** (Q1): `dice_set` none becomes the rules. Remove the Add / Remove die spaces, the 28 variant dice and their supply, Gain-die / Trim consumables, and the variant Topsy / chip ruling. One S config stays in the sim as a reference | `dice`, `dice_sets`, `spaces`, `components`, `jokers_only.consumables` | A3 ablation on the new board (chip ≥2pp both n); A32 2p **≥50%** (re-based: S's 62% was inflated by dead spaces); A35 2p ≤50% |
+| 7 | Big Family → **uncommon 9** (Δ +20.0, must-buy 84 / 95%) | `jokers.big_family` | A15 +12..+28, A16 ≤85%, A18 2p kinds ≤40% |
+| 8 | Re-measure, no change: Second Wind, Topsy, Tinker, Couples, Low Ball, Huge Straight, Twin Triples | — | Each must pass A15 / A16 after #2–3; if not, retune in 006 |
+| 9 | **Board-weight probe** (Q4): A1b and the score split per lever, `pull_min_bid` 16, `pull_max` 6, Cash in ⅓ bid; information only unless Q4 says otherwise. New metrics: dice committed and Action pips per player-round; share of final score that the board produced (Cash in + extra-die boxes + jokers) | `options` | A1 / A1b per Q4 |
+| 10 | J: Long Arms default 3, sweep 4 | `jokers_only.consumables.long_arms` | A9b Pull r13 ≥5.8 → J ≥ S, promotion question at 005 review |
+| 11 | Housekeeping (patch): `spaces.face_chip.gain: 1` in spec, engine reads it. Close `dp_discount` (3), `shop_row_4p` (3), `scrapper_keep`; drop the supply 7 note | spec | — |
+
+**Review-gate questions** (recommendation first)
+- Q1 Variant dice (A34): **a cut (S0): the only failing check is the A1b guard, and S fails it identically (78.6 vs 78.7%); Add / Remove die are dead** · b keep two types (S2) · c keep four (mechanical rule)
+- Q2 Scrapper: **a cut: it is dominated by scoring a cheap box (S3)** · b redesign, e.g. "when you scratch, gain 2 chips" · c keep it and re-measure under `mc`
+- Q3 Wild Ones: **a cut: the pre-registered rule applies (−11.5; best ad-hoc policy +1.4 < +5)** · b one more round under `mc`
+- Q4 Board weight (A1 / A1b): **a measure in 005 (seeds 1 and 9) and set the bands at the 005 review** · b accept a board-heavy game now: A1 ≥55% with no cap, A1b 50–90% · c dampen now: `pull_min_bid` 16 or `pull_max` 6 as the default
 
 ## Build notes
