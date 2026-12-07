@@ -46,7 +46,7 @@ web:
 .make/pnp: .make/art README.md $(wildcard pnp/*.py)
 	uv run --group build python pnp/build.py
 	touch $@
-.make/tts: .make/art README.md $(SPEC) $(wildcard tts/*.py tts/*.json tts/lua/*.lua)
+.make/tts: .make/art README.md $(SPEC) $(wildcard tts/*.py tts/*.json tts/lua/*)
 	$(PY) tts/build.py
 	touch $@
 art: .make/art ## render SVG -> dist/img

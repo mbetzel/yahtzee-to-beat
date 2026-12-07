@@ -1,0 +1,20 @@
+-- stubs for the TTS API (run before global.lua)
+printed = {}
+function printToColor(m) printed[#printed + 1] = m end
+function broadcastToAll(m) printed[#printed + 1] = m end
+function print(m) end
+function getSeatedPlayers() return {} end
+UI = {setValue = function() end}
+Wait = {time = function() end, frames = function() end}
+Player = {}
+function getObjectFromGUID() return nil end
+-- RUN
+local vals = {6, 6, 6, 5, 5, 3, 2}
+local dice = {}
+for i, v in ipairs(vals) do dice[i] = {guid = "d" .. i, getValue = function() return v end} end
+for k = 1, 8 do LAYOUT.seats[1].dice[k] = "d" .. k end
+getObjectFromGUID = function(g)
+  local n = tonumber(g:match("^d(%d+)$"))
+  return n and dice[n] or nil
+end
+ui_score({color = "Red", getSelectedObjects = function() return {} end})

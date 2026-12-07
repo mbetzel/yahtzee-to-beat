@@ -1,6 +1,14 @@
-"""Assemble dist/tts/<name>.json from template.json + lua/ + spec. `uv run python tts/build.py`."""
+"""Assemble dist/tts/<name>.json from template.json + lua/ + spec. `uv run python tts/build.py`.
 
+Layout units are TTS world units. TILE_UNIT is the assumed edge of a Custom_Tile at scale 1
+(tune here if boards look the wrong size in TTS; the Lua adapts its slots to the real size,
+but the saved positions use this value).
+"""
+
+import hashlib
 import json
+import math
+import re
 import sys
 from pathlib import Path
 
@@ -9,18 +17,376 @@ from engine import RULES_VERSION, SPEC
 ROOT = Path(__file__).resolve().parents[1]
 TTS = ROOT / "tts"
 IMG_URL = "https://raw.githubusercontent.com/mbetzel/yahtzee-to-beat/main/dist/img/"
+TILE_UNIT = 2.0
+
+# image px sizes (dist/img) -> world size in units (width, depth)
+ACTION = (1969, 1378, 16.0)
+PBOARD = (1465, 914, 11.0)
+SHEET = (1122, 1509, 6.0)
+SHOP_PITCH = 2.7
+SHOP_Z = ACTION[2] * ACTION[1] / ACTION[0] / 2 + 1.8
+DECK_POS = {"x": -11.0, "z": SHOP_Z}
+DISCARD_POS = {"x": 11.0, "z": SHOP_Z}
+LONGARMS_POS = {"x": -11.0, "z": SHOP_Z + 4.0}
+
+# seat colour, board centre (x, z), board yaw, camera yaw
+SEATS = [
+    ("Red", (0.0, -18.0), 0, 0),
+    ("Blue", (-24.0, 0.0), 90, 90),
+    ("Green", (0.0, 18.0), 180, 180),
+    ("Yellow", (24.0, 0.0), 270, 270),
+]
+RGB = {
+    "Red": (0.86, 0.15, 0.15),
+    "Blue": (0.2, 0.4, 0.9),
+    "Green": (0.2, 0.7, 0.3),
+    "Yellow": (0.95, 0.85, 0.2),
+}
+PB_SLOT_Y = 271 / 914
+
+
+def guid(name: str) -> str:
+    return hashlib.md5(name.encode()).hexdigest()[:6]
+
+
+def tf(x=0.0, y=1.0, z=0.0, rot=(0, 0, 0), scale=(1, 1, 1)) -> dict:
+    return {
+        "posX": x,
+        "posY": y,
+        "posZ": z,
+        "rotX": rot[0],
+        "rotY": rot[1],
+        "rotZ": rot[2],
+        "scaleX": scale[0],
+        "scaleY": scale[1],
+        "scaleZ": scale[2],
+    }
+
+
+def tile(name, image, x, z, yaw, w, h, kind=0, thick=0.2, y=1.0, locked=True, nick=None) -> dict:
+    return {
+        "GUID": guid(name),
+        "Name": "Custom_Tile",
+        "Nickname": nick or name,
+        "Locked": locked,
+        "Transform": tf(x, y, z, (0, yaw, 0), (w / TILE_UNIT, 1, h / TILE_UNIT)),
+        "CustomImage": {
+            "ImageURL": IMG_URL + image,
+            "ImageSecondaryURL": "",
+            "ImageScalar": 1.0,
+            "WidthScale": 0.0,
+            "CustomTile": {"Type": kind, "Thickness": thick, "Stackable": False, "Stretch": True},
+        },
+    }
+
+
+def zone(name, x, z, sx, sz, y=2.5) -> dict:
+    return {
+        "GUID": guid(name),
+        "Name": "ScriptingTrigger",
+        "Nickname": name,
+        "Locked": True,
+        "Transform": tf(x, y, z, (0, 0, 0), (sx, 4, sz)),
+    }
+
+
+def board_point(cx, cz, yaw, fx, fy, w, h) -> tuple[float, float]:
+    lx, lz = (fx - 0.5) * w, (0.5 - fy) * h
+    t = math.radians(yaw)
+    return cx + lx * math.cos(t) + lz * math.sin(t), cz - lx * math.sin(t) + lz * math.cos(t)
+
+
+# ---------- cards ----------
+def joker_texts() -> dict[str, str]:
+    """Card wording = README Jokers table (name -> effect)."""
+    out = {}
+    for line in (ROOT / "README.md").read_text().splitlines():
+        m = re.match(r"\|\s*([^|]+?)\s*\|\s*(common|uncommon)\s*\|\s*(.+?)\s*\|\s*$", line)
+        if m:
+            out[m.group(1)] = re.sub(r"\*\*?|`", "", m.group(3))
+    return out
+
+
+def sheet_slots() -> dict[int, str]:
+    out = {}
+    for line in (ROOT / "dist" / "img" / "cards-sheet.txt").read_text().splitlines():
+        m = re.match(r"(\d+) (card-\S+)$", line)
+        if m:
+            out[int(m.group(1))] = m.group(2)
+    return out
+
+
+def custom_deck() -> dict:
+    return {
+        "1": {
+            "FaceURL": IMG_URL + "cards-sheet.png",
+            "BackURL": IMG_URL + "card-back.png",
+            "NumWidth": 6,
+            "NumHeight": 4,
+            "BackIsHidden": True,
+            "UniqueBack": False,
+            "Type": 0,
+        }
+    }
+
+
+def card(name, card_id, desc, nick) -> dict:
+    return {
+        "GUID": guid("card-" + name + str(card_id)),
+        "Name": "Card",
+        "Nickname": nick,
+        "Description": desc,
+        "CardID": card_id,
+        "SidewaysCard": False,
+        "Transform": tf(0, 0, 0, (0, 180, 180)),
+        "CustomDeck": custom_deck(),
+    }
+
+
+def decks() -> tuple[dict, dict]:
+    texts = joker_texts()
+    slots = sheet_slots()
+    cards = []
+    for i, (jid, j) in enumerate(SPEC["jokers"].items()):
+        assert slots[i + 1] == f"card-{jid}", (
+            f"sheet slot {i + 1} is {slots[i + 1]}, spec says {jid}"
+        )
+        nick = f"{j['name']} ({j['tier']}, cost {j['cost']})"
+        cards.append(card(jid, 100 + i, texts[j["name"]], nick))
+    la = SPEC["jokers_only"]["consumables"]["long_arms"]
+    gd = SPEC["spaces"]["gain_die"]["min_bid"]
+    dp = gd - SPEC["jokers"]["deep_pockets"]["effect"]["gain_die_discount"]
+    la_desc = (
+        "Consumable (Jokers-only variant). Gain a die from your reserve. "
+        f"Cost = your Gain a die minimum ({gd}; {dp} with Deep Pockets). "
+        "Can't place once you own your dice max. Resolves when taken, then discard."
+    )
+    la_cards = []
+    for k in range(la["copies"]):
+        assert slots[20 + k] == "card-long_arms"
+        c = card(f"long_arms{k}", 119 + k, la_desc, "Long Arms (consumable, variant only)")
+        la_cards.append(c)
+
+    def deck(name, nick, cs, pos):
+        return {
+            "GUID": guid(name),
+            "Name": "Deck",
+            "Nickname": nick,
+            "Locked": False,
+            "Transform": tf(pos["x"], 1.5, pos["z"], (0, 180, 180)),
+            "DeckIDs": [c["CardID"] for c in cs],
+            "CustomDeck": custom_deck(),
+            "ContainedObjects": cs,
+        }
+
+    return (
+        deck("joker-deck", "Joker deck", cards, DECK_POS),
+        deck("long-arms", "Long Arms x2 (Jokers-only variant)", la_cards, LONGARMS_POS),
+    )
+
+
+# ---------- lua literals ----------
+def lua(v, indent=0) -> str:
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if v is None:
+        return "nil"
+    if isinstance(v, (int, float)):
+        return repr(v)
+    if isinstance(v, str):
+        return json.dumps(v)
+    if isinstance(v, (list, tuple)):
+        return "{" + ", ".join(lua(x) for x in v) + "}"
+    if isinstance(v, dict):
+        return "{" + ", ".join(f"[{lua(k)}] = {lua(x)}" for k, x in v.items()) + "}"
+    raise TypeError(type(v))
+
+
+def spec_subset() -> dict:
+    return {
+        "rounds": SPEC["rounds"],
+        "setup": SPEC["setup"],
+        "limits": SPEC["limits"],
+        "shop": SPEC["shop"],
+        "categories": SPEC["categories"],
+        "upper_bonus": SPEC["upper_bonus"],
+        "jokers": {
+            k: {"name": j["name"], "tier": j["tier"], "cost": j["cost"]}
+            for k, j in SPEC["jokers"].items()
+        },
+    }
 
 
 def build() -> dict:
     save = json.loads((TTS / "template.json").read_text())
-    lua = (TTS / "lua" / "global.lua").read_text()
-    save["LuaScript"] = f'RULES_VERSION = "{RULES_VERSION}"\n{lua}'
+    objs: list[dict] = []
+    pw, ph = PBOARD[2], PBOARD[2] * PBOARD[1] / PBOARD[0]
+    aw, ah = ACTION[2], ACTION[2] * ACTION[1] / ACTION[0]
+    sw, sh = SHEET[2], SHEET[2] * SHEET[1] / SHEET[0]
+    n_players = SPEC["players"]["max"]
+    d6 = SPEC["components"]["d6_per_player"]
+
+    objs.append(
+        tile("Action board", "action-board.png", 0, 0, 0, aw, ah, nick="Action board", y=0.9)
+    )
+    objs.append(
+        tile(
+            "Score sheet",
+            "score-sheet.png",
+            12.5,
+            0,
+            0,
+            sw,
+            sh,
+            nick="Score sheet (4 columns; draw with the pencil)",
+            y=0.9,
+        )
+    )
+
+    seats = []
+    for color, (cx, cz), yaw, cam_yaw in SEATS:
+        objs.append(
+            tile(
+                f"Board {color}",
+                "player-board.png",
+                cx,
+                cz,
+                yaw,
+                pw,
+                ph,
+                nick=f"Player board {color}",
+                y=0.9,
+            )
+        )
+        # joker area: inner side of the board, hand zone: outer side
+        t = math.radians(yaw)
+        ix, iz = (
+            math.sin(t),
+            math.cos(t),
+        )  # board "up" direction in the world (toward its owner's far side)
+        # the player sits on the outer side; "inner" (toward table centre) is the image top
+        jx, jz = cx + ix * (ph / 2 + 2.3), cz + iz * (ph / 2 + 2.3)
+        horiz = yaw in (0, 180)
+        objs.append(zone(f"Jokers {color}", jx, jz, pw if horiz else 4.0, 4.0 if horiz else pw))
+        hx, hz = cx - ix * (ph / 2 + 3.5), cz - iz * (ph / 2 + 3.5)
+        objs.append(
+            {
+                "GUID": guid(f"Hand {color}"),
+                "Name": "HandTrigger",
+                "FromColor": color,
+                "Locked": True,
+                "Transform": tf(hx, 3.0, hz, (0, yaw, 0), (14, 4, 4)),
+            }
+        )
+        dice_guids = []
+        for i in range(d6):
+            if i < SPEC["setup"]["dice"]:
+                fx, fy = (142 + 140 * i) / PBOARD[0], PB_SLOT_Y
+            else:
+                fx, fy = (142 + 154 * (i - SPEC["setup"]["dice"])) / PBOARD[0], 543 / PBOARD[1]
+            x, z = board_point(cx, cz, yaw, fx, fy, pw, ph)
+            g = guid(f"die-{color}-{i + 1}")
+            dice_guids.append(g)
+            r, gg, b = RGB[color]
+            objs.append(
+                {
+                    "GUID": g,
+                    "Name": "Die_6",
+                    "Nickname": f"{color} d6 #{i + 1}",
+                    "Transform": tf(x, 1.6, z, (0, 0, 0), (0.9, 0.9, 0.9)),
+                    "ColorDiffuse": {"r": r, "g": gg, "b": b},
+                }
+            )
+        seats.append(
+            {
+                "color": color,
+                "board": guid(f"Board {color}"),
+                "jokers": guid(f"Jokers {color}"),
+                "dice": dice_guids,
+                "cam": {"x": cx, "z": cz, "yaw": cam_yaw},
+            }
+        )
+
+    # seat tiles + chip bag (west of the Action board)
+    for k in range(SPEC["components"]["seat_tiles"]):
+        objs.append(
+            tile(
+                f"Seat tile {k + 1}",
+                f"seat-{k + 1}.png",
+                -12.5,
+                -3.6 + 2.4 * k,
+                0,
+                1.6,
+                1.6,
+                locked=False,
+                nick=f"Seat {k + 1}",
+                thick=0.15,
+            )
+        )
+    chips = []
+    for k in range(SPEC["components"]["supply"]["chips"]):
+        c = tile(
+            f"Chip {k + 1}",
+            "chip.png",
+            0,
+            0,
+            0,
+            1.0,
+            1.0,
+            kind=2,
+            thick=0.12,
+            locked=False,
+            nick="Face chip",
+        )
+        chips.append(c)
+    objs.append(
+        {
+            "GUID": guid("Chip bag"),
+            "Name": "Bag",
+            "Nickname": f"Face chips ({len(chips)})",
+            "Transform": tf(-12.5, 1.2, -8.2),
+            "ContainedObjects": chips,
+        }
+    )
+
+    deck, la = decks()
+    objs += [deck, la]
+    objs.append(zone("Zone deck", DECK_POS["x"], DECK_POS["z"], 3.2, 3.8))
+    objs.append(zone("Zone discard", DISCARD_POS["x"], DISCARD_POS["z"], 3.2, 3.8))
+    objs.append(zone("Zone longarms", LONGARMS_POS["x"], LONGARMS_POS["z"], 3.2, 3.8))
+    objs.append(zone("Zone shop", 0, SHOP_Z, SHOP_PITCH * 6 + 0.6, 3.6))
+    del n_players
+
+    layout = {
+        "tile_unit": TILE_UNIT,
+        "action": guid("Action board"),
+        "seats": seats,
+        "zone_deck": guid("Zone deck"),
+        "zone_discard": guid("Zone discard"),
+        "zone_longarms": guid("Zone longarms"),
+        "zone_shop": guid("Zone shop"),
+        "shop_pitch": SHOP_PITCH,
+        "shop_z": SHOP_Z,
+        "deck_pos": DECK_POS,
+        "discard_pos": DISCARD_POS,
+    }
+    save["ObjectStates"] = objs
+    header = (
+        f'RULES_VERSION = "{RULES_VERSION}"\nSPEC = {lua(spec_subset())}\nLAYOUT = {lua(layout)}\n'
+    )
+    save["LuaScript"] = header + (TTS / "lua" / "global.lua").read_text()
+    save["XmlUI"] = (TTS / "lua" / "ui.xml").read_text()
     save["Rules"] = (ROOT / "README.md").read_text()
     save["SaveName"] = f"{SPEC['name']} v{RULES_VERSION}"
+    save["Note"] = (
+        "Sit in Red, Blue, Green or Yellow. Menu at top left: 1 deal starting jokers, keep one, "
+        "return the other to the deck, 2 Start. Needs dist/img on GitHub main."
+    )
     return save
 
 
 def main(out: Path = ROOT / "dist" / "tts" / "yahtzee-to-beat.json") -> None:
+    out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(build(), indent=1))
     print(out)
 

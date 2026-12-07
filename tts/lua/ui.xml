@@ -1,0 +1,23 @@
+<Defaults>
+  <Button fontSize="13" fontStyle="Bold" color="#2F6F9F" textColor="white" preferredHeight="28"/>
+  <Text fontSize="13" color="white"/>
+</Defaults>
+<Panel id="menu" width="250" height="470" rectAlignment="UpperLeft" offsetXY="10 -10" color="rgba(0,0,0,0.55)" padding="8 8 8 8">
+  <VerticalLayout spacing="4" childForceExpandHeight="false">
+    <Text id="roundText" fontSize="16" fontStyle="Bold" preferredHeight="26">Not started</Text>
+    <Text fontSize="11" preferredHeight="16">SETUP (host)</Text>
+    <Button onClick="ui_setup_standard">1a. Deal starting jokers (standard)</Button>
+    <Button onClick="ui_setup_jokers_only">1b. Deal starting jokers (Jokers-only)</Button>
+    <Button onClick="ui_start">2. Start: shuffle and reveal shop</Button>
+    <Text fontSize="11" preferredHeight="16">YOUR DICE (your seat colour)</Text>
+    <Button onClick="ui_roll">Roll: selected dice, else all</Button>
+    <Button onClick="ui_score">Score helper (base rules)</Button>
+    <Button onClick="ui_gain_die">Gain a die (from reserve)</Button>
+    <Button onClick="ui_lose_die">Lose a die (to reserve)</Button>
+    <Button onClick="ui_return_mine">Return my dice to board</Button>
+    <Text fontSize="11" preferredHeight="16">ROUND</Text>
+    <Button onClick="ui_end_round" color="#9F4F2F">End round: return dice, refresh shop</Button>
+    <Button onClick="ui_refresh_shop">Refresh shop only</Button>
+    <Button onClick="ui_help">Help</Button>
+  </VerticalLayout>
+</Panel>
