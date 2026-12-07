@@ -1,5 +1,5 @@
 # 005 — Dieabolical: playtest build (plain dice, joker reworks)
-Status: sim-review | Rules: 0.4.0 → 0.5.0 | Date: 2026-12-07
+Status: validated | Rules: 0.4.0 → 0.5.0 | Date: 2026-12-07
 
 ## Goal
 Lock an initial game loop and mechanic set for physical playtesting: cut the variant dice, rework the dead or dull jokers to the user's designs, run a quick sanity sim (no balance ladder), then build PnP + TTS. Fine joker balance is deferred to a later iteration.
@@ -106,6 +106,7 @@ Answered at the proposal gate 2026-12-07 (see §Decisions): Q1 a, Q2 a, Q3 d, Q4
 
 - 2026-12-07 user (proposal gate): **approved**. Answers: Q1 a (Silver Lining, +10 per 0, common 5, retroactive, not toward upper bonus). Q2 a (Tinker chips ±1 or ±2, limit 3; sim tests no-limit). Q3 d (Loophole rules with Ones–Sixes allowed as the target; points written there don't count toward the upper bonus; discard after use). Q4 c (Two Pair scores 2× the higher pair; lower pair also to Action). Q5 b (**keep Wild Ones** for now, until a smarter bot can judge it). Q6 user variant: **drop Current / Next AND the Pull track: you always roll every die you own; gaining a die (Upgrade Pull → gain a die) means you roll it.** Deep Pockets / dice max / Long Arms reworded onto dice owned.
 
+- 2026-12-07 user (review gate): **proceed** to art (PnP + TTS) on 0.5.0. Q2 a: Silver Lining ships as is and is tracked on the playtest log. Q3 a: must-buy commons ship as is and are tracked on the playtest log. `options.tinker` (step2) and `options.silver_lining_x` (10) are closed by decision; the defaults are what ship. Removing them from spec, engine and sim goes on the 006 housekeeping list. Web app skipped this round.
 ## Results
 Source: `sim/reports/005.md` (rules 0.5.0, seed 1, 23 configs / 54k games, 2.7 min on 8 workers, scale 1.0). Verdicts are the designer's. Joker balance is out of scope this round (§Goal), so joker misses are judged as "mechanic works / bot can't play it / structurally weak", not as balance fails. † = bot-policy artefact (see S1).
 
