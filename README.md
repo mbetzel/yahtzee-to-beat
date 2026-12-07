@@ -13,7 +13,7 @@ Competitive Yahtzee where every die you roll has one of two jobs. Dice you **com
 
 ## Components
 - Per player: 8 d6 (`components.d6_per_player`: 5 to start + 3 in reserve), player board (dice reserve, joker area), score sheet column.
-- Shared: central Action board with 3 spaces (Cash in, Face chip, Gain a die; Face chip has a second slot at 3–4 players) and a shop row of 3 card slots (`shop.row`); 19 joker cards (`jokers`); 12 face chips (`components.supply.chips`).
+- Shared: central Action board with 3 spaces (Cash in, Face chip, Gain a die; Face chip has a second slot at 3–4 players) and a shop row of 3 card slots (`shop.row`); 19 joker cards (`jokers`); 12 face chips (`components.supply.chips`); 4 seat tiles (`components.seat_tiles`, 1–4: turn order).
 
 ## Setup
 1. Each player: `setup.dice` (5) d6 in front of you, the other 3 in your reserve. Random seat order.
@@ -52,7 +52,7 @@ Players who have passed or have no dice in hand are skipped. The phase ends when
 - Every joker is unique (one copy). Jokers you hold are face up; their effects apply only to you.
 - You may hold at most `shop.jokers_max` jokers (4; 3 in a 4-player game). When you take a card at the limit, first discard one of yours, or decline it (it stays in the row).
 - **Cost:** printed on each joker (`jokers.*.cost`; common 5, uncommon 9).
-- **Joker boxes.** Some jokers add boxes. They are open boxes like any other, but there are still only 13 rounds, so each one you fill leaves some other box empty. Record a joker box on a blank Joker row of your score sheet (`score_sheet.joker_rows`, 4; a second Large Straight uses one too). If you discard the joker, you lose its unfilled boxes; filled ones stay.
+- **Joker boxes.** Some jokers add boxes. They are open boxes like any other, but there are still only 13 rounds, so each one you fill leaves some other box empty. Record a joker box on a blank Joker row of your score sheet (`score_sheet.joker_rows`, 6; a second Large Straight uses one too). If you discard the joker, you lose its unfilled boxes; filled ones stay.
 - **Double-duty dice.** Two Pair and Low Ball send some committed dice to the Action board too: those dice score the box **and** are Action dice this round.
 - Full list: `jokers` in `spec/game.yaml`.
 
@@ -94,7 +94,7 @@ Categories: `categories`. Each round, fill one open box. Boxes left empty at gam
   - *Score:* exactly as if you filled the borrowed box. Jokers tied to that box apply (Straight Shooter, Kinfolk, Small Fry, Big Family's +10); Even Steven, Odd Job and Pocket Money apply as usual. Jokers tied to the box you write in do not. Committed and Action dice follow the borrowed rule (borrowing Two Pair still sends its lower pair to the Action board).
   - *Never required:* whether you must scratch is judged without Loophole, but you may use Loophole instead of scratching. Discarded Loophole goes to the discard pile like any card and may come back.
 - **Wild Ones:** in a kind box, any committed 1 may copy a face that at least one committed non-1 die shows in the pattern, and then scores as that face (3 of a Kind 6-6-1-1-4 = five dice: 6-6-6-6 + 4 = 28; Two Pair 6-1-3-3 = 6-6 and 3-3). A pattern needs at least one natural die of the copied face; 1-1-1 alone is three 1s. Wild 1s are pattern dice (Kinfolk counts them; 5+/6+/7+ alike commit every 1). Upper boxes, straights, Chance and Low Ball count 1s as 1.
-- **Silver Lining:** "each 0" means each box where you wrote 0 (a scratch), including ones from before you got the card. Empty boxes do not count. The bonus goes on a Joker row; it never counts toward the upper bonus.
+- **Silver Lining:** "each 0" means each box where you wrote 0 (a scratch), including ones from before you got the card. Empty boxes do not count. The bonus goes on the Silver Lining row of your score sheet; it never counts toward the upper bonus.
 - **Tinker:** gives its chip at the start of your Roll phase. One chip moves one die by 1 or 2; it can't be split between dice.
 - **Two Pair:** score = 2 × the higher pair's total (5-5 and 2-2 → 20; max 24). With three pairs, commit any two of them. A Full House holds a Two Pair (3-3-3-5-5 → commit 3-3-5-5 → 20). "Lower pair" = the pair of the lower number; it is committed (Even Steven / Odd Job see it) and then also becomes Action dice.
 - **Double-duty dice** count as Action dice for everything, including Pocket Money.

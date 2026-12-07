@@ -60,7 +60,7 @@ scratch:
   commit: none
   base:          {voluntary: false, action_max: 0}
   silver_lining: {voluntary: false, action_max: 3}
-score_sheet: {joker_rows: 4}               # blank rows for joker boxes (Long Run's 2nd LS uses one) and the Silver Lining bonus
+score_sheet: {joker_rows: 6}               # blank rows for joker boxes (Long Run's 2nd LS uses one) and the Silver Lining bonus
 
 # Joker shop: each face-up row card is its own bump space.
 shop:
@@ -145,4 +145,5 @@ components:
   boards: {central: 1, player: 4}      # central: cash_in, face_chip, gain_die + 3 row slots / jokers_only: cash_in, face_chip + 6 row slots; player: dice reserve + joker area (no Pull track)
   consumable_cards: 2                  # jokers_only only (2 Long Arms; 3 with long_arms_copies 3)
   score_pad: 1
+  seat_tiles: 4                        # turn-order aid, one per seat 1-4 (plan 005 PnP gate)
 engine:

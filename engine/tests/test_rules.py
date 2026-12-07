@@ -235,10 +235,11 @@ def test_joker_boxes_open_and_sheet_rows():
     assert g.open_boxes(replace(p, filled=tuple(fl)), "two_pair") == 0
     # joker rows: at most joker_rows filled extra boxes (Long Run's 2nd Large Straight uses one)
     fl = list(p.filled)
-    fl[CIDX["two_pair"]] = 4
+    rows = SPEC["score_sheet"]["joker_rows"]
+    fl[CIDX["two_pair"]] = rows
     fl[CIDX["large_straight"]] = 1  # the base box is filled; the next one needs a joker row
     p2 = replace(p, filled=tuple(fl), jokers=("couples", "long_run"))
-    assert g.joker_rows_used(p2) == 4 and g.open_boxes(p2, "large_straight") == 0
+    assert g.joker_rows_used(p2) == rows and g.open_boxes(p2, "large_straight") == 0
     assert g.open_boxes(replace(p2, filled=p.filled), "large_straight") == 2
     # discarding the joker removes its unfilled boxes
     assert g.open_boxes(replace(p, jokers=()), "two_pair") == 0

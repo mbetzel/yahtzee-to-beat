@@ -90,9 +90,7 @@ def card_list() -> list[str]:
     ids = [f"card-{j}" for j in SPEC["jokers"]]
     for cid, c in SPEC["jokers_only"]["consumables"].items():
         ids += [f"card-{cid}"] * c["copies"]
-    per = CARD_COLS * CARD_ROWS
-    pad = -len(ids) % per
-    return ids + ["card-blank"] * pad
+    return ids
 
 
 def card_pages(size) -> list[tuple[str, tuple]]:
@@ -106,18 +104,27 @@ def card_pages(size) -> list[tuple[str, tuple]]:
     ids = card_list()
     per = CARD_COLS * CARD_ROWS
     out = []
-    npages = len(ids) // per
+    npages = -(-len(ids) // per)
+    ids = ids + [""] * (npages * per - len(ids))   # empty slots on the last page
     for p in range(npages):
         for back in (False, True):
             o = [header(pw, f"cards {p + 1}/{npages} {'BACKS' if back else 'fronts'}",
                         "100% · duplex, long edge", xs[0] + 2, xs[-1] - 2)]
+            sheet = ids[p * per:(p + 1) * per]
+
+            def empty(r, c, sheet=sheet):   # outside the grid or an unused slot
+                return not (0 <= r < CARD_ROWS and 0 <= c < CARD_COLS) or \
+                    not sheet[r * CARD_COLS + c]
             for i in range(per):
+                if not sheet[i]:
+                    continue
                 r, c = divmod(i, CARD_COLS)
+                # keep bleed on every side that faces no neighbouring card
+                bl = (empty(r, c - 1), empty(r - 1, c), empty(r, c + 1), empty(r + 1, c))
                 if back:
                     c = CARD_COLS - 1 - c   # mirrored for duplex
-                bl = (c == 0, r == 0, c == CARD_COLS - 1, r == CARD_ROWS - 1)
-                nm = "card-back" if back else ids[p * per + i]
-                o.append(place(nm, xs[c], ys[r], bl))
+                    bl = (bl[2], bl[1], bl[0], bl[3])
+                o.append(place("card-back" if back else sheet[i], xs[c], ys[r], bl))
             o.append(marks)
             out.append(("".join(o), (pw, ph)))
     return out
@@ -167,13 +174,14 @@ def tokens_page(size) -> tuple[str, tuple]:
         r, c = divmod(i, cols)
         o.append(place("chip", gx + c * pitch, y + r * pitch))
     y += ((n_chips + cols - 1) // cols) * pitch + 12
-    o.append(text(pw / 2, y - 6, "SEAT TILES ×4: each player holds the tile for their seat "
+    o.append(text(pw / 2, y - 6, f"SEAT TILES ×{SPEC['components']['seat_tiles']}: each player "
+                  "holds the tile for their seat "
                   "(turn order); swap them at the Cash in seat pick", 8.5 * PT, bold=True,
                   anchor="middle"))
     b, sw, sh = trim_of("seat-1")
     gap = 2 * b + 2 * MARK_GAP + MARK + 2
     x0 = (pw - (2 * sw + gap)) / 2
-    for i in range(SPEC["players"]["max"]):
+    for i in range(SPEC["components"]["seat_tiles"]):
         r, c = divmod(i, 2)
         x, yy = x0 + c * (sw + gap), y + 4 + r * (sh + gap)
         o.append(place(f"seat-{i + 1}", x, yy))
@@ -186,7 +194,6 @@ def checklist(size, npages: dict[str, str]) -> tuple[str, tuple]:
     comp = SPEC["components"]
     pmax = SPEC["players"]["max"]
     ncards = len(card_list())
-    nblank = card_list().count("card-blank")
     x0, w = 15.0, pw - 30
     o = [text(x0, 20, NAME.upper(), 7.0, bold=True, spacing="0.5"),
          text(x0, 28, f"Print-and-play · rules {VER} · playtest build", 4.0),
@@ -206,8 +213,6 @@ def checklist(size, npages: dict[str, str]) -> tuple[str, tuple]:
          f"one of each joker ({tiers['common']} common, {tiers['uncommon']} uncommon)"),
         ("Long Arms cards", f"{comp['consumable_cards']}", npages["cards"], "cut",
          "Jokers-only variant only: leave out of the standard game"),
-        ("Blank joker cards", f"{nblank}", npages["cards"], "cut",
-         "optional: write-in jokers for playtesting"),
         ("Card backs", f"{ncards}", npages["cards"], "cut", "duplex or glue"),
         ("Action board", f"{comp['boards']['central']}", npages["action"], "cut",
          "shop row cards lie above its top edge"),
@@ -215,7 +220,8 @@ def checklist(size, npages: dict[str, str]) -> tuple[str, tuple]:
          "one per player"),
         ("Face chips", f"{comp['supply']['chips']}", npages["tokens"], "cut",
          "shared supply, hard cap"),
-        ("Seat tiles", f"{pmax}", npages["tokens"], "cut", "aid: shows turn order"),
+        ("Seat tiles", f"{comp['seat_tiles']}", npages["tokens"], "cut",
+         "1–4: each player holds their seat (turn order)"),
         ("Score sheet", f"{comp['score_pad']}+", npages["score"], "—",
          "one per game, 4 player columns"),
         ("Playtest log", "1+", npages["log"], "—", "one per game (please fill in)"),

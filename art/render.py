@@ -387,26 +387,6 @@ def jokers():
     return ids
 
 
-def blank_card() -> str:
-    out = card_frame("panel")
-    out += [circle(8.6, FR + 5.75, 4.3, fill="paper", stroke="ink", sw=0.35),
-            line(14.2, FR + 8.0, CW - FR - 3, FR + 8.0, stroke="rule", sw=0.3),
-            shape("circle", 6.4, FR + 14.6, 1.15, fill="sky", stroke="ink"),
-            text(8.6, FR + 15.45, "COMMON", 6.5 * PT, bold=True),
-            shape("diamond", 26.0, FR + 14.6, 1.15, fill="orange", stroke="ink"),
-            text(28.2, FR + 15.45, "UNCOMMON", 6.5 * PT, bold=True),
-            text(CW - FR - 2.2, FR + 15.45, "circle one", 6 * PT, anchor="end", fill="grey"),
-            rect(FR + 2.0, FR + 17.8, CW - 2 * FR - 4.0, 25.0, fill=None, stroke="rule", sw=0.3,
-                 r=1.6, dash="1 1")]
-    for i in range(9):
-        y = FR + 49 + i * 3.9
-        out.append(line(FR + 2.4, y, CW - FR - 2.4, y, stroke="rule", sw=0.25))
-    out += [text(FR + 2.4, CH - FR - 1.6, "Blank joker (playtest)", 5 * PT, fill="grey"),
-            text(CW - FR - 2.4, CH - FR - 1.6, VER, 5 * PT, fill="grey", anchor="end"),
-            rect(FR, FR, CW - 2 * FR, CH - 2 * FR, fill=None, stroke="ink", sw=0.4, r=3.0)]
-    return "".join(out)
-
-
 def horned_die(cx, cy, s) -> str:
     x, y = cx - s / 2, cy - s / 2
     horn = (f"M{n(x + s * 0.12)} {n(y + s * 0.12)} Q{n(x - s * 0.05)} {n(y - s * 0.3)} "
@@ -671,7 +651,7 @@ def score_sheet() -> str:
     out += section(y, "upper", "UPPER", "L = filled with Loophole: in Ones–Sixes that box counts "
                    "0 toward the upper bonus")
     y += 6.4
-    RH = 8.6
+    RH = 7.9
     cats = SPEC["categories"]
     for cid, c in cats.items():
         if c["section"] == "upper":
@@ -708,7 +688,7 @@ def score_sheet() -> str:
     out.append(rect(0, y, W, hh + 1.6, fill="paper", stroke="ink", sw=0.3))
     out.append(s)
     y += hh + 1.6
-    JH = 10.4
+    JH = 9.2
     for i in range(SPEC["score_sheet"]["joker_rows"]):
         out += lbl(y, JH, f"Joker box {i + 1}", "box name above, score below", size=3.0)
         out += cells(y, JH, tick=True)
@@ -830,19 +810,23 @@ def playtest_log() -> str:
 
 
 # --- TTS card sheet --------------------------------------------------------------------------
-SHEET_COLS, SHEET_ROWS, SHEET_CW = 7, 4, 580
+SHEET_COLS, SHEET_ROWS, SHEET_CW = 6, 4, 680
 
 
 def card_sheet(card_ids: list[str]):
-    """TTS deck sheet: 7×4 grid (≤10×7), ≤4096 px; last slot = card back (hidden face)."""
+    """TTS deck sheet: 6×4 grid (≤10×7), ≤4096 px. Cards fill slots 1..n in deck order; the
+    last slot (bottom right) = card back (hidden face); slots between are empty."""
     from io import BytesIO
 
     from PIL import Image
     ch = round(SHEET_CW * CH / CW)
     sheet = Image.new("RGB", (SHEET_COLS * SHEET_CW, SHEET_ROWS * ch), "white")
-    ids = card_ids + ["card-back"]
-    assert len(ids) <= SHEET_COLS * SHEET_ROWS
+    nslots = SHEET_COLS * SHEET_ROWS
+    assert len(card_ids) < nslots
+    ids = card_ids + [""] * (nslots - 1 - len(card_ids)) + ["card-back"]
     for i, cid in enumerate(ids):
+        if not cid:
+            continue
         it = ITEMS[cid]
         im = Image.open(BytesIO(png_bytes(it["body"], it["trim"], SHEET_CW))).convert("RGB")
         xy = ((i % SHEET_COLS) * SHEET_CW, (i // SHEET_COLS) * ch)
@@ -851,8 +835,9 @@ def card_sheet(card_ids: list[str]):
     sheet.save(IMG / "cards-sheet.png", optimize=True)
     (IMG / "cards-sheet.txt").write_text(
         f"# {NAME} {VER} TTS deck sheet: {SHEET_COLS} cols × {SHEET_ROWS} rows, "
-        f"{SHEET_CW}×{ch} px per card; slot {len(ids)} = back\n"
-        + "\n".join(f"{i + 1} {c}" for i, c in enumerate(ids)) + "\n")
+        f"{SHEET_CW}×{ch} px per card; {len(card_ids)} cards in slots 1–{len(card_ids)}, "
+        f"slot {nslots} = back\n"
+        + "\n".join(f"{i + 1} {c or '(empty)'}" for i, c in enumerate(ids)) + "\n")
 
 
 def main():
@@ -860,10 +845,8 @@ def main():
         old.unlink()
     dice_faces()
     ids = jokers()
-    nblank = SHEET_COLS * SHEET_ROWS - 1 - len(ids)
-    write("card-blank", blank_card(), CW, CH, bleed=True, png=200)
     write("card-back", card_back(), CW, CH, bleed=True, png=200)
-    for i in range(1, SPEC["players"]["max"] + 1):
+    for i in range(1, SPEC["components"]["seat_tiles"] + 1):
         write(f"seat-{i}", seat(i), SEAT, SEAT, bleed=True, png=200)
     write("chip", chip(), CHIP_D, CHIP_D, bleed=True, png=300)
     write("action-board", action_board(), 250.0, 175.0, bleed=True, png=200)
@@ -877,7 +860,7 @@ def main():
         if it["png"]:
             to_png(name, IMG / f"{name}.png")
         to_png(name, OUT / f"{name}.png", dpi=150 if it["trim"][2] > 70 else 300)
-    card_sheet(ids + ["card-blank"] * nblank)
+    card_sheet(ids)
     print(f"rules {VER}: {len(ITEMS)} SVG → {SRC.relative_to(ROOT)}, "
           f"{len(list(IMG.glob('*.png')))} PNG → {IMG.relative_to(ROOT)}")
 
