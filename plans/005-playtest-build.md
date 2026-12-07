@@ -1,5 +1,5 @@
 # 005 — Dieabolical: playtest build (plain dice, joker reworks)
-Status: approved | Rules: 0.4.0 → 0.5.0 | Date: 2026-12-07
+Status: sim | Rules: 0.4.0 → 0.5.0 | Date: 2026-12-07
 
 ## Goal
 Lock an initial game loop and mechanic set for physical playtesting: cut the variant dice, rework the dead or dull jokers to the user's designs, run a quick sanity sim (no balance ladder), then build PnP + TTS. Fine joker balance is deferred to a later iteration.
