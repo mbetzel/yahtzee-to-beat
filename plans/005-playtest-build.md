@@ -1,0 +1,111 @@
+# 005 — Dieabolical: playtest build (plain dice, joker reworks)
+Status: approved | Rules: 0.4.0 → 0.5.0 | Date: 2026-12-07
+
+## Goal
+Lock an initial game loop and mechanic set for physical playtesting: cut the variant dice, rework the dead or dull jokers to the user's designs, run a quick sanity sim (no balance ladder), then build PnP + TTS. Fine joker balance is deferred to a later iteration.
+
+## Proposal
+Base: 0.4.0. Evidence: plan 004 §Results, `sim/reports/004.md`. User direction 2026-12-07: "lock the loop and mechanics first; specific joker balance can come later." Final after the proposal gate (§Decisions); drafted in `README.md` and `spec/game.yaml` 0.5.0.
+
+| # | change | key | source |
+|---|---|---|---|
+| 1 | **Cut the variant dice**: plain d6 only. Remove Add a die / Remove a die spaces, the supply, Gain-die / Trim consumables, the variant Topsy / chip ruling | `dice`, `spaces`, `jokers_only.consumables`, `components` | user (004 Q1 a); 004 A34 / A3 |
+| 1b | **No staging, no Pull track**: you roll every die you own. Start with 5 (`setup.dice`), max 7 (`limits.dice_max`; Deep Pockets +1). **Upgrade Pull → Gain a die** (min bid 14, closed at dice max; the die comes from your reserve and is rolled from next round). Deep Pockets: Gain a die −3, dice max +1, on loss return the extra die. Long Arms (jokers_only): gain a die | `setup`, `limits`, `spaces.gain_die`, `jokers.deep_pockets`, `jokers_only` | user Q6 (own variant) |
+| 2 | **Scrapper → Silver Lining** (common 5): whenever you scratch, up to 3 rolled dice become Action dice; at game end, if held, +10 per 0 on your sheet (retroactive; not toward the upper bonus). Scratch stays forced-only | `jokers.silver_lining`, `scratch` | user; Q1 a |
+| 3 | **Low Ball**: box unchanged; the committed dice **also** become Action dice | `categories.low_ball.to_action` | user |
+| 4 | **Couples → Two Pair box**: commit two different pairs, score **2× the higher pair** (max 24); the lower pair also becomes Action dice | `categories.two_pair` | user; Q4 c |
+| 5 | **Tinker**: +1 chip per Roll phase; each chip moves a die by 1 **or 2**; chip limit back to base 3. Sim compares `nolimit` (±1, no limit) | `jokers.tinker`, `options.tinker` | user; Q2 a |
+| 6 | **Second Wind → Loophole** (common 5): once, score by any box's rule on your sheet (open or filled), write in a different open box (Ones–Sixes allowed, but then that box counts 0 toward the upper bonus), then discard | `jokers.loophole` | user; Q3 d |
+| 7 | **Wild Ones kept** (0.4.0 wording, common 5) until a smarter bot can judge it. Deck stays **19: 11 common / 8 uncommon** | `jokers.wild_ones` | user Q5 b |
+| 8 | Housekeeping: `spaces.face_chip.gain` into spec; close `dp_discount` (3), `shop_row_4p` (3), `scrapper_keep`, `dice_set`; `pull_min_bid` → `die_min_bid` | spec | 004 seed 11 |
+
+Out of scope (deferred): bot ladder extension, `mc` bot, fixed-point calibration, Big Family / must-buy retunes, board-weight probe, J Long Arms sweep, web app (this round builds PnP + TTS only).
+
+## Model
+Expected Δ = gift Δ, builder (004 core) holding j vs builder, 2p. Bands (004): common +5..+20, uncommon +12..+28. Balance is **not** judged this round; numbers are sanity checks and priors for 006.
+
+**M1 — plain dice, dice owned = old Pull (equivalence).** In 0.4.0 with plain dice (004 S0) you owned 10 d6 and rolled Pull of them (5 → 7, 8 with Deep Pockets); the unrolled dice had no function, and with no Add / Remove die and every die back at Return, Current / Next never changed what you rolled. 0.5.0 maps Pull → dice owned 1:1:
+| 0.4.0 (S0) | 0.5.0 | same? |
+|---|---|---|
+| Pull 5 at setup | 5 dice owned | yes |
+| Upgrade Pull: min 14, +1, closed at Pull max 7 (8 DP), resolves at Return, used from next round | Gain a die: same numbers / timing | yes |
+| Deep Pockets: −3, Pull max +1, on loss Pull → max | −3, dice max +1, on loss extra die → reserve | yes |
+| Long Arms: Pull +1, cost = Pull min | gain a die, cost = Gain a die min | yes |
+| roll Pull dice from Current / Next | roll all owned dice | yes (plain dice are interchangeable) |
+| gift_pull probe (Pull +1 at setup) | gift_die (6 dice at setup) | yes |
+**No rules difference found.** Only names change (spec keys, bot `v_pull`, report label "Pull r13" → "dice r13"). Not identical, outside the rules: components (74 → **32 d6** at 4p; 8 per player = 5 + 3 reserve) and the table picture (dice in front of you = what you roll; no Pull marker). Check: A50 (`jokers=off` mirror must match 004 `jokers_off_none` 341.2 / 326.2). Board: 5 → 3 spaces; Topsy is 7 − v only; chips stay within 1–6.
+
+**M2 — Silver Lining.** Probe (0.4.0 drafter mirror, S0, 2p, 300 games): forced scratches **0.26 per player-game** (0: 76%, 1: 23%, 2: 1%); 94% fall in r12–13. Floor Δ ≈ 0.26 × (10 + v3), v3 = 3 Action dice ≈ 10.5 pips ≈ 6 pts → **+4** (X 5 / 15: +3 / +5) under the current policy. A holder who keeps hard boxes open to the end scratches more (est. 0.5–0.8) → +8..+13: common band. Chase risk: a deliberate scratch beats a box worth < ≈16 only for late Ones / Twos dodges: a 1–2 box salvage, the card's fantasy. Retroactive + buyable in r13 = mild catch-up; no kingmaking path.
+
+**M3 — Two Pair box (Couples), 2× higher pair.** One-turn Monte Carlo (40k, naive hold-the-pairs policy, 3 rolls):
+| dice rolled | 5 | 6 | 7 | 8 |
+|---|---|---|---|---|
+| P(two pair) | .73 | .95 | .99 | 1.00 |
+| **EV 2× higher pair (0.5.0)** | 14.8 | 19.0 | 20.4 | 21.3 |
+| EV 2× both pairs (rejected, Q4 a) | 22.4 | 29.5 | 33.0 | 36.0 |
+| lower-pair pips to Action (given hit) | 5.2 | 5.5 | 6.3 | 7.3 |
+A near-certain ≈19–20 pt box (max 24) plus ≈3 pts of Action dice; a policy that chases high pairs gains a few more. Rational Δ ≈ 20 − displaced box (≈8) + 3 ≈ **+12..+16**: low end of the uncommon band (old Pair read +15.2 in 003, −8.0 in 004 = bot policy). With Wild Ones, 1s also fill either pair.
+
+**M4 — Low Ball (dice also to Action).** Same MC (hold dice ≤2): P(hit) .41 / .70 / .86 / .94 at 5 / 6 / 7 / 8 dice; EV 12 / 21 / 26 / 28, plus ≤10 pips (≈+3 pts) to Action. Rational Δ ≈ **+10..+15** (004 read +0.7: bot policy, 004 S2).
+
+**M5 — Tinker.** A ±1 chip reaches 3 faces (incl. stay), a 1-or-2 chip 5: any die within 2 of a straight gap fills it; 4 → 6 for Sixes / kickers. ≈1.6–2× the value per chip; ~8–10 chips spent per game → Δ **+15..+25** (003 old Tinker +13.2). `nolimit` (±1) only helps hoarders: Δ ≈ +8..+13. Limit 3 forces spending.
+
+**M6 — Loophole.** One use. Typical: second Yahtzee → Full House / 4K / Chance box (+50 vs ≈20–25); a straight with LS filled → still-open Yahtzee or joker box (+40 vs ≈10–15 remaining EV); a late forced scratch turned into points; a big roll into a weak upper box (Ones) to save a lower box. Upper targets allowed (Q3 d) but count 0 toward the bonus, so the 40-into-Ones + 35-bonus exploit is closed, at the cost of the bonus if you needed that box. Gain per use ≈ +10..+25, use rate ≈90% → Δ **+10..+18**. Discard after use frees the slot; the bonus exclusion needs a mark on the sheet.
+
+**M7 — deck.** **19 jokers: 11 common / 8 uncommon** (Silver Lining common; Wild Ones kept at 004's −11.5 read, policy-limited). Row 3, exclusive targets unchanged. Risk: strong passive boxes (Big Family, Huge Straight, Twin Triples) remain must-buys; balance deferred.
+
+| id | Assumption | Target metric | Pass if |
+|---|---|---|---|
+| A50 | Engine 0.5.0 implements the spec; dice-owned model ≡ 004 S0 Pull model (M1) | tests; `jokers=off` drafter mirror vs 004 `jokers_off_none` (341.2 / 326.2); dice r13 vs 004 Pull r13 (6.55 / 6.36) | tests green; score within ±2 pts, dice r13 within ±0.1 (2p, 4p) |
+| A1 | No regression: board vs scoring | drafter–greedy+ 2p | ≤ 004 +3pp (≤95.7%); band 55–75 not judged (board weight deferred) |
+| A1b | No regression: board contribution | mirror (on − off) / off | ≤ 004 S0 +5pp (2p ≤83.7%, 4p ≤71.1%) |
+| A5 | Skill > luck | drafter vs random; greedy vs random 2p | ≥95% both |
+| A6 | Seats fair | mirror win by initial seat | 2p 45–55%, 4p 20–30% |
+| A12 | AP / downtime bounded | as 004 | boxes p50 ≤8; kickers 0–4; jokers changing a decision p50 ≤2; turns/pr ≤3 / p90 ≤5; 4p turns/round ≤12; re-joins ≤2 |
+| A51 | Silver Lining works | gift Δ per `silver_lining_x` {10, 5, 15}; scratches / holder-game; bonus pts | Δ ≥ 0 at X 10 (pred. +4 floor). X 10 stays unless Δ < 0 |
+| A52 | Low Ball alive | gift Δ; fill rate; double-duty pips | Δ ≥ +5 and > 004 +0.7 (pred. +10..+15) |
+| A53 | Tinker default | gift Δ per `tinker` {step2, nolimit}; chips spent / game; 2-step uses | step2 stays default unless Δ(step2) < Δ(nolimit); flag if step2 > +28 |
+| A54 | Two Pair in band | gift Δ; 4p P(bought \| revealed); fill rate; mean score | Δ +12..+28 (pred. +12..+16), buy 10–85%. Fail → 006 retune, no change now |
+| A55 | Loophole used and useful | gift Δ; use rate / holder-game; mean gain per use; top 5 (rule → box) pairs; % into upper boxes | use ≥80%, gain +10..+25, Δ ≥ +5 (pred. +10..+18) |
+| A16 | No dead / must-buy joker (report) | 4p mirror P(bought \| revealed), % games bought | report all 19; the 5 reworked jokers each ≥10% bought (others: 004 S2 caveat) |
+| A24 | Shop busy | 2p / 4p card pick; jokers / pg | pick ≥ 004 S0 −3pp (17.2 / 14.9%); jokers/pg ≥ 004 −0.3 |
+| A10 | Component load | dice owned max; chips peak total (both `tinker`) | ≤8 per player; ≤12 (supply) |
+| A25 | Run cost | wall time, 8 workers | ≤10 min |
+
+## Sim plan
+**Engine 0.5.0:** implement README + spec 0.5.0. Delete variant dice, supply, Add / Remove die, gain-die / Trim, Current / Next staging, the Pull track (`pull` → dice owned; the engine may keep one internal counter if it is exactly "dice owned"), Scrapper, Second Wind (+1 roll) and closed options (`dice_set`, `scrapper_keep`, `dp_discount`, `shop_row_4p`). Rename `upgrade_pull` → `gain_die`, `pull_max` → `dice_max`, `pull_min_bid` → `die_min_bid`, Deep Pockets / Long Arms keys per spec. New: `categories.*.to_action` (all, lower_pair), `two_pair` (kind [2, 2], score `high_pair` × 2, Wild Ones applies), `scratch.silver_lining` + `end_per_zero` (held at end, counts every written 0, separate from upper), `loophole` (borrow rule, any other open box, upper box counts 0 toward the bonus, discard), Tinker `chip_step` and `options.tinker`, `options.silver_lining_x`, `spaces.face_chip.gain` read from spec (drop `CHIP_GAIN`). Wild Ones unchanged from 0.4.0. Tests per README Clarifications (Loophole: filled-box rule, upper target excluded from bonus, never forces a scratch; Two Pair: different values, full house, three pairs, 2× higher pair, wild 1s; double-duty Pocket Money count; Silver Lining retroactive + empty boxes excluded; Tinker one chip one die; Deep Pockets loss returns a die).
+
+**Bots** (004 core: k 2, u 3, c 24; ADD_V n/a; `v_pull` → value of a die, same number). random, greedy, greedy+, builder, drafter (main). Minimal joker policy, no new bot:
+| joker | policy |
+|---|---|
+| Loophole | at Score enumerate (borrowed rule, other open box); value an upper target net of its bonus loss; use if gain over the best normal action ≥10 (core value), or any gain in r13 or instead of a scratch |
+| Tinker step2 | chip search over ±1 / ±2 |
+| Two Pair, Low Ball | est value + to_action pips at core pip value; `two_pair` P(hit) / EV from M3 |
+| Silver Lining | scratch keeps the 3 highest dice; no deliberate-scratch line |
+Drop V / synergies for scrapper and second_wind. Calibration: one pass, V = gift Δ (clip 2..60) for the 5 reworked jokers; others (Wild Ones included) keep 004 V.
+
+| block | configs | n | games |
+|---|---|---|---|
+| tests | engine + sim | — | — |
+| gifts (A51–A55) | vs builder ×3000: loophole, silver_lining X 10 / 5 / 15, low_ball, couples, tinker step2 / nolimit; refs huge_straight, deep_pockets (004 +12.0 / +18.2) | 2 | 30,000 |
+| core (A6, A12, A16, A24, A10) | drafter mirror 1p ×1000, 2p ×4000, 4p ×3000 | 1, 2, 4 | 8,000 |
+| matchups (A1, A5) | drafter–greedy+ ×3000; drafter–random, greedy–random ×1000 | 2 | 5,000 |
+| baselines (A1b, A50) | `action_phase=off`, `jokers=off` mirror ×2000 | 2, 4 | 8,000 |
+| tinker (A53, A10) | mirror `tinker=nolimit` ×2000 | 4 | 2,000 |
+| jokers_only smoke | mirror ×500 | 2, 4 | 1,000 |
+| **total** | | | **54,000 ≈ 3 min** (8 workers, 004 throughput: 2p ≈450 games/s, 4p ≈240); ≤10 min with engine overhead and a 2× slowdown margin for Loophole enumeration |
+Budget rule: if the gifts block projects > 6 min, cut gifts to ×2000 (refs ×1000) before touching core / matchups.
+
+**Report metrics:** gift table (Δ, ±CI, 004 Δ beside); 4p buy table for all 19; Loophole (use rate, round, mean gain, top 5 rule → box, % into upper boxes); Silver Lining (scratches / holder-game, bonus pts per X); Tinker (chips gained / spent, 2-step share, chips peak); Two Pair / Low Ball (fill rate, mean score, double-duty pips); dice owned r13; headline lines A1, A1b, A5, A6, A12, A16, A24, A10, A50; runtime. One line per assumption id.
+
+## Open questions
+Answered at the proposal gate 2026-12-07 (see §Decisions): Q1 a, Q2 a, Q3 d, Q4 c, Q5 b, Q6 user variant (no Pull track). None open.
+
+## Decisions
+- 2026-12-07 user: iterate from 004 as a short playtest-ready iteration; then art → PnP + TTS (skip web app this round). Variant dice: cut. Joker reworks per §Proposal 2–6 (user designs). Second Wind wording: "once per game, borrow a scoring rule" (score by one box's rule, write in a different open box). Couples: Two Pair box, lower pair also to Action.
+
+- 2026-12-07 user (proposal gate): **approved**. Answers: Q1 a (Silver Lining, +10 per 0, common 5, retroactive, not toward upper bonus). Q2 a (Tinker chips ±1 or ±2, limit 3; sim tests no-limit). Q3 d (Loophole rules with Ones–Sixes allowed as the target; points written there don't count toward the upper bonus; discard after use). Q4 c (Two Pair scores 2× the higher pair; lower pair also to Action). Q5 b (**keep Wild Ones** for now, until a smarter bot can judge it). Q6 user variant: **drop Current / Next AND the Pull track: you always roll every die you own; gaining a die (Upgrade Pull → gain a die) means you roll it.** Deep Pockets / dice max / Long Arms reworded onto dice owned.
+
+## Results
+
+## Build notes
