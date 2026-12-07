@@ -17,14 +17,16 @@ P_HIT = {
     "small_straight": (0.62, 0.75, 0.85),
     "large_straight": (0.26, 0.4, 0.55),
     "yahtzee": (0.047, 0.158, 0.316),
-    "pair": (0.95, 0.97, 0.98),
+    "two_pair": (0.73, 0.95, 0.99),  # plan 005 M3 (hold-the-pairs MC)
     "low_ball": (0.41, 0.70, 0.86),
     "six_kind": (0.0, 0.021, 0.081),
     "seven_kind": (0.0, 0.0, 0.009),
     "twin_triples": (0.0, 0.162, 0.423),
     "huge_straight": (0.0, 0.197, 0.437),
 }
-_TYP_BASE = {"pair": (14, 2), "three_kind": (16, 3.5), "four_kind": (18, 4.2), "chance": (21, 4.5)}
+_TYP_BASE = {
+    "two_pair": (20.3, 4), "three_kind": (16, 3.5), "four_kind": (18, 4.2), "chance": (21, 4.5)
+}  # fmt: skip
 UPPER_N = 2.5  # typical matching dice
 
 
@@ -166,7 +168,8 @@ def plan_hold(s, seat: int, lam: float, target_cats=None) -> tuple:
                 free = n - min(ka, cnt[a]) - min(kb, cb)
                 pr = tail(m, free, min(1.0, 2 * (1 - (1 - 1 / 6) ** rr)))
                 keep = [a] * min(ka, cnt[a]) + ([b] * min(kb, cb) if b else [])
-                cands.append((pr * adj(f, cat, c["score"], sum(kind)), keep))
+                sv = c["score"] if isinstance(c["score"], int) else typ(cat)[0]
+                cands.append((pr * adj(f, cat, sv, sum(kind)), keep))
         for val, keep in cands:
             val -= opp
             if val > best[0]:
