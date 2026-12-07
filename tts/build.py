@@ -1,8 +1,9 @@
 """Assemble dist/tts/<name>.json from template.json + lua/ + spec. `uv run python tts/build.py`.
 
-Layout units are TTS world units. TILE_UNIT is the assumed edge of a Custom_Tile at scale 1
-(tune here if boards look the wrong size in TTS; the Lua adapts its slots to the real size,
-but the saved positions use this value).
+Layout units are TTS world units. Measured in TTS: a Custom_Tile with Stretch renders
+width = TILE_UNIT * image aspect * scaleX and depth = TILE_UNIT * scaleZ (so scale uniformly),
+and its image reads upright from the -z side (Red) at rotY = ART_YAW.
+Seat "yaw" below is the direction that player faces (Red = 0).
 """
 
 import hashlib
@@ -18,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TTS = ROOT / "tts"
 IMG_URL = "https://raw.githubusercontent.com/mbetzel/yahtzee-to-beat/main/dist/img/"
 TILE_UNIT = 2.0
+ART_YAW = 180
 
 # image px sizes (dist/img) -> world size in units (width, depth)
 ACTION = (1969, 1378, 16.0)
@@ -27,14 +29,17 @@ SHOP_PITCH = 2.7
 SHOP_Z = ACTION[2] * ACTION[1] / ACTION[0] / 2 + 1.8
 DECK_POS = {"x": -11.0, "z": SHOP_Z}
 DISCARD_POS = {"x": 11.0, "z": SHOP_Z}
-LONGARMS_POS = {"x": -11.0, "z": SHOP_Z + 4.0}
+LONGARMS_POS = {"x": -14.5, "z": SHOP_Z}
+JOKER_AREA_W = 10.0  # beside each board, to its owner's right: room for 4 cards in a row
+JOKER_AREA_GAP = 0.4
 
-# seat colour, board centre (x, z), board yaw, camera yaw
+# seat colour, board centre (x, z), yaw, hand zone centre (x, z; beyond the rim)
+# the felt of Table_RPG is about x +-28, z +-18.3: keep boards inside it
 SEATS = [
-    ("Red", (0.0, -18.0), 0, 0),
-    ("Blue", (-24.0, 0.0), 90, 90),
-    ("Green", (0.0, 18.0), 180, 180),
-    ("Yellow", (24.0, 0.0), 270, 270),
+    ("Red", (0.0, -13.8), 0, (0.0, -25.0)),
+    ("Blue", (-23.5, 0.0), 90, (-31.0, 0.0)),
+    ("Green", (0.0, 13.8), 180, (0.0, 25.0)),
+    ("Yellow", (23.5, 0.0), 270, (31.0, 0.0)),
 ]
 RGB = {
     "Red": (0.86, 0.15, 0.15),
@@ -63,13 +68,15 @@ def tf(x=0.0, y=1.0, z=0.0, rot=(0, 0, 0), scale=(1, 1, 1)) -> dict:
     }
 
 
-def tile(name, image, x, z, yaw, w, h, kind=0, thick=0.2, y=1.0, locked=True, nick=None) -> dict:
+def tile(name, image, x, z, yaw, h, kind=0, thick=0.2, y=1.0, locked=True, nick=None) -> dict:
+    """Flat tile `h` units deep (width follows the image aspect), upright for a viewer at `yaw`."""
+    s = h / TILE_UNIT
     return {
         "GUID": guid(name),
         "Name": "Custom_Tile",
         "Nickname": nick or name,
         "Locked": locked,
-        "Transform": tf(x, y, z, (0, yaw, 0), (w / TILE_UNIT, 1, h / TILE_UNIT)),
+        "Transform": tf(x, y, z, (0, (yaw + ART_YAW) % 360, 0), (s, 1, s)),
         "CustomImage": {
             "ImageURL": IMG_URL + image,
             "ImageSecondaryURL": "",
@@ -91,6 +98,7 @@ def zone(name, x, z, sx, sz, y=2.5) -> dict:
 
 
 def board_point(cx, cz, yaw, fx, fy, w, h) -> tuple[float, float]:
+    """World (x, z) of image fraction (fx, fy) on a w x h tile (outside 0..1 = beside it)."""
     lx, lz = (fx - 0.5) * w, (0.5 - fy) * h
     t = math.radians(yaw)
     return cx + lx * math.cos(t) + lz * math.sin(t), cz - lx * math.sin(t) + lz * math.cos(t)
@@ -221,30 +229,28 @@ def build() -> dict:
     save = json.loads((TTS / "template.json").read_text())
     objs: list[dict] = []
     pw, ph = PBOARD[2], PBOARD[2] * PBOARD[1] / PBOARD[0]
-    aw, ah = ACTION[2], ACTION[2] * ACTION[1] / ACTION[0]
-    sw, sh = SHEET[2], SHEET[2] * SHEET[1] / SHEET[0]
+    ah = ACTION[2] * ACTION[1] / ACTION[0]
+    sh = SHEET[2] * SHEET[1] / SHEET[0]
     n_players = SPEC["players"]["max"]
     d6 = SPEC["components"]["d6_per_player"]
 
-    objs.append(
-        tile("Action board", "action-board.png", 0, 0, 0, aw, ah, nick="Action board", y=0.9)
-    )
+    objs.append(tile("Action board", "action-board.png", 0, 0, 0, ah, nick="Action board", y=0.9))
     objs.append(
         tile(
             "Score sheet",
             "score-sheet.png",
-            12.5,
+            13.0,
             0,
             0,
-            sw,
             sh,
             nick="Score sheet (4 columns; draw with the pencil)",
-            y=0.9,
+            y=1.1,
+            locked=False,
         )
     )
 
     seats = []
-    for color, (cx, cz), yaw, cam_yaw in SEATS:
+    for color, (cx, cz), yaw, (hx, hz) in SEATS:
         objs.append(
             tile(
                 f"Board {color}",
@@ -252,23 +258,15 @@ def build() -> dict:
                 cx,
                 cz,
                 yaw,
-                pw,
                 ph,
                 nick=f"Player board {color}",
                 y=0.9,
             )
         )
-        # joker area: inner side of the board, hand zone: outer side
-        t = math.radians(yaw)
-        ix, iz = (
-            math.sin(t),
-            math.cos(t),
-        )  # board "up" direction in the world (toward its owner's far side)
-        # the player sits on the outer side; "inner" (toward table centre) is the image top
-        jx, jz = cx + ix * (ph / 2 + 2.3), cz + iz * (ph / 2 + 2.3)
-        horiz = yaw in (0, 180)
-        objs.append(zone(f"Jokers {color}", jx, jz, pw if horiz else 4.0, 4.0 if horiz else pw))
-        hx, hz = cx - ix * (ph / 2 + 3.5), cz - iz * (ph / 2 + 3.5)
+        fx = 1 + (JOKER_AREA_GAP + JOKER_AREA_W / 2) / pw
+        jx, jz = board_point(cx, cz, yaw, fx, 0.5, pw, ph)
+        jw, jd = (JOKER_AREA_W, ph) if yaw in (0, 180) else (ph, JOKER_AREA_W)
+        objs.append(zone(f"Jokers {color}", jx, jz, jw, jd))
         objs.append(
             {
                 "GUID": guid(f"Hand {color}"),
@@ -303,7 +301,7 @@ def build() -> dict:
                 "board": guid(f"Board {color}"),
                 "jokers": guid(f"Jokers {color}"),
                 "dice": dice_guids,
-                "cam": {"x": cx, "z": cz, "yaw": cam_yaw},
+                "cam": {"x": cx, "z": cz, "yaw": yaw},
             }
         )
 
@@ -316,7 +314,6 @@ def build() -> dict:
                 -12.5,
                 -3.6 + 2.4 * k,
                 0,
-                1.6,
                 1.6,
                 locked=False,
                 nick=f"Seat {k + 1}",
@@ -331,7 +328,6 @@ def build() -> dict:
             0,
             0,
             0,
-            1.0,
             1.0,
             kind=2,
             thick=0.12,
@@ -358,8 +354,8 @@ def build() -> dict:
     del n_players
 
     layout = {
-        "tile_unit": TILE_UNIT,
-        "action": guid("Action board"),
+        "art_yaw": ART_YAW,
+        "board": {"w": pw, "h": ph},
         "seats": seats,
         "zone_deck": guid("Zone deck"),
         "zone_discard": guid("Zone discard"),
