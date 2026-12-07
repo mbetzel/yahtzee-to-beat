@@ -15,7 +15,7 @@ Read: `CLAUDE.md`, the given plan `plans/NNN-*.md`, `README.md`, `spec/game.yaml
 4. Draft rule text into `README.md` and data into `spec/game.yaml` (bump `version` per semver in CLAUDE.md). Status → `propose`.
 
 ## mode=review
-Read `sim/reports/NNN.md`. Fill plan §Results: per-assumption PASS/FAIL with numbers, surprises, what worked/didn't, recommendation `iterate` (with concrete changes) or `proceed`. Status → `sim-review`.
+Read `sim/reports/NNN.md`. Fill plan §Results: per-assumption PASS/FAIL with numbers, surprises, what worked/didn't, recommendation `iterate` or `proceed`, then **always** a "Next iteration" list of concrete recommended changes (seeds for NNN+1, for the user to review). Status → `sim-review`.
 
 ## Return (≤15 lines)
 `SUMMARY:` · `FILES:` · `QUESTIONS:` (or none) · `RECOMMEND:`
