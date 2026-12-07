@@ -1,6 +1,6 @@
 {
-  "SaveName": "Yahtzee to Beat",
-  "GameMode": "Yahtzee to Beat",
+  "SaveName": "Dieabolical",
+  "GameMode": "Dieabolical",
   "Gravity": 0.5,
   "PlayArea": 0.5,
   "Table": "Table_RPG",
@@ -10,6 +10,7 @@
   "LuaScript": "",
   "LuaScriptState": "",
   "XmlUI": "",
+  "Hands": {"Enable": true, "DisableUnused": false, "Hiding": 0},
   "ObjectStates": [],
   "VersionNumber": "v13.2"
 }

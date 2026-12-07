@@ -1,0 +1,25 @@
+# Dieabolical v0.5.0 TTS deck sheet: 6 cols × 4 rows, 680×952 px per card; 21 cards in slots 1–21, slot 24 = back
+1 card-loophole
+2 card-wild_ones
+3 card-topsy
+4 card-tinker
+5 card-deep_pockets
+6 card-small_fry
+7 card-ladder
+8 card-even_steven
+9 card-odd_job
+10 card-pocket_money
+11 card-couples
+12 card-low_ball
+13 card-kinfolk
+14 card-big_family
+15 card-twin_triples
+16 card-straight_shooter
+17 card-huge_straight
+18 card-long_run
+19 card-silver_lining
+20 card-long_arms
+21 card-long_arms
+22 (empty)
+23 (empty)
+24 card-back

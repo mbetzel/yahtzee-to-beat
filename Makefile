@@ -41,12 +41,12 @@ web:
 .make:
 	mkdir -p $@
 .make/art: $(SPEC) $(wildcard art/*.py art/src/*.svg) | .make
-	$(PY) art/render.py
+	uv run --group build python art/render.py
 	touch $@
 .make/pnp: .make/art README.md $(wildcard pnp/*.py)
-	$(PY) pnp/build.py
+	uv run --group build python pnp/build.py
 	touch $@
-.make/tts: .make/art README.md $(SPEC) $(wildcard tts/*.py tts/*.json tts/lua/*.lua)
+.make/tts: .make/art README.md $(SPEC) $(wildcard tts/*.py tts/*.json tts/lua/*)
 	$(PY) tts/build.py
 	touch $@
 art: .make/art ## render SVG -> dist/img

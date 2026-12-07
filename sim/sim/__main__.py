@@ -1,7 +1,7 @@
 """Monte Carlo runner.
 
 Single config:  uv run python -m sim -n 10000 --bots builder,greedy --seed 1 [--opt k=v ...]
-Plan:           uv run python -m sim --plan 004 [--scale 0.1] [--workers 8] [--resume]
+Plan:           uv run python -m sim --plan 005 [--scale 0.1] [--workers 8] [--resume]
 """
 
 from __future__ import annotations
@@ -16,7 +16,6 @@ from engine import RULES_VERSION
 from engine.bots import BOTS
 
 CHUNK = 40
-BUDGET_S = 42 * 60  # plan 004 budget rule: scale stage 1 if the projected run exceeds this
 
 
 def parse(argv: list[str] | None = None) -> argparse.Namespace:
@@ -25,7 +24,7 @@ def parse(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--bots", default="random,random", help="comma list, one per seat")
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--out", default="sim/out", help="raw output dir (git-ignored)")
-    p.add_argument("--plan", help="run a plan's sim sweep, e.g. 003")
+    p.add_argument("--plan", help="run a plan's sim sweep, e.g. 005")
     p.add_argument("--scale", type=float, default=1.0, help="games multiplier for --plan")
     p.add_argument("--workers", type=int, default=mp.cpu_count())
     p.add_argument("--opt", action="append", default=[], help="rules option k=v (repeatable)")
@@ -60,7 +59,6 @@ def run_configs(
     outdir: Path | None,
     priors: dict | None = None,
     tag="",
-    core: dict | None = None,
 ) -> dict:
     from sim.runner import Agg, run_chunk
 
@@ -78,7 +76,6 @@ def run_configs(
                     min(c["games"], g0 + CHUNK),
                     seed0,
                     priors,
-                    core,
                 )
             )
     tasks.sort(key=lambda t: -t[1])  # 4p first for load balance
@@ -105,11 +102,11 @@ def run_configs(
 
 
 def measure_throughput(games: int = 60) -> float:
-    """games/s on one core, 4p drafter mirror, default rules (no other load on the process)."""
+    """games/s on one core, 2p gift probe (Loophole vs builder), default rules."""
     from sim.runner import run_chunk
 
     t0 = time.time()
-    run_chunk(("tp", 4, ["drafter"] * 4, {}, 0, games, 777))
+    run_chunk(("tp", 2, ["gift_loophole", "builder"], {}, 0, games, 777))
     return games / (time.time() - t0)
 
 
