@@ -1,5 +1,5 @@
 # 005 — Dieabolical: playtest build (plain dice, joker reworks)
-Status: sim | Rules: 0.4.0 → 0.5.0 | Date: 2026-12-07
+Status: sim-review | Rules: 0.4.0 → 0.5.0 | Date: 2026-12-07
 
 ## Goal
 Lock an initial game loop and mechanic set for physical playtesting: cut the variant dice, rework the dead or dull jokers to the user's designs, run a quick sanity sim (no balance ladder), then build PnP + TTS. Fine joker balance is deferred to a later iteration.
@@ -107,5 +107,55 @@ Answered at the proposal gate 2026-12-07 (see §Decisions): Q1 a, Q2 a, Q3 d, Q4
 - 2026-12-07 user (proposal gate): **approved**. Answers: Q1 a (Silver Lining, +10 per 0, common 5, retroactive, not toward upper bonus). Q2 a (Tinker chips ±1 or ±2, limit 3; sim tests no-limit). Q3 d (Loophole rules with Ones–Sixes allowed as the target; points written there don't count toward the upper bonus; discard after use). Q4 c (Two Pair scores 2× the higher pair; lower pair also to Action). Q5 b (**keep Wild Ones** for now, until a smarter bot can judge it). Q6 user variant: **drop Current / Next AND the Pull track: you always roll every die you own; gaining a die (Upgrade Pull → gain a die) means you roll it.** Deep Pockets / dice max / Long Arms reworded onto dice owned.
 
 ## Results
+Source: `sim/reports/005.md` (rules 0.5.0, seed 1, 23 configs / 54k games, 2.7 min on 8 workers, scale 1.0). Verdicts are the designer's. Joker balance is out of scope this round (§Goal), so joker misses are judged as "mechanic works / bot can't play it / structurally weak", not as balance fails. † = bot-policy artefact (see S1).
+
+**Per assumption** (2p / 4p)
+| id | verdict | numbers | note |
+|---|---|---|---|
+| A50 | **PASS** (report compared the wrong row) | tests green; jokers-off 341.8 / 326.3 vs 004 341.2 / 326.2; **jokers-off dice r13 6.54 / 6.37 vs 004 `jokers_off_none` 6.55 / 6.36 (−0.01 / +0.01)** | The 004 refs 6.55 / 6.36 are the jokers-off rows (004 report l.465–466). The report set them beside the jokers-**on** mirror (6.66 / 6.42), which includes Deep Pockets / Long Arms buys. Like for like the miss is 0.01, not 0.11, and the jokers-on 6.66 also matches 004's jokers-on Pull r13 6.67. M1 equivalence holds; the 0.01 does not matter |
+| A1 | PASS | drafter–greedy+ 93.8% (≤95.7) | Board-heavy as in 004; band not judged (deferred) |
+| A1b | PASS | 77.3 / 65.4% (≤83.7 / 71.1; 004 S0 78.7 / 66.1) | |
+| A5 | PASS | 100 / 100% | |
+| A6 | PASS | 50.0 / 50.0; 23.9–25.8% | |
+| A12 | PASS | boxes p50 4; kickers 0–4; jokers changing p50 0; turns/pr 1.38 / 1.43, p90 2; 4.7 turns/round; re-joins 0.12 / 0.57 | Loophole enumeration added no measurable AP for the bot; humans: watch in playtest |
+| A51 | PASS (nominal), **structurally weak** | X 10: Δ +1.3 ±2.1; X 5 −2.0, X 15 +1.1; scratches 0.07 / holder-game (pred. 0.26); bonus 0.7 pts | Rule (Δ ≥ 0 at X 10) met → X 10 stays. X makes no difference because the trigger almost never happens (S2). Not a bot artefact beyond M2's "keep hard boxes open" line |
+| A52 | PASS | Low Ball Δ +12.8 (004 +0.7); fill 0.83; double-duty 8.4 pips / fill; 4p buy 78% | Rework works; mid common band |
+| A53 | PASS | step2 +10.3 > nolimit +5.9; 10.8 chips spent / game, 43% 2-step; no flag (≤ +28); 4p buy 45% | step2 stays default. 1.7 below the uncommon band edge, inside its CI. Close `options.tinker` |
+| A54 | FAIL † | Two Pair Δ **−5.6**; fill 0.98, mean 23.2 / fill (max 24), 7.6 pips to Action; 4p buy **0.1%** | An extra box with 14 boxes / 13 rounds is a pure option: Δ < 0 is impossible under rational play. The box itself pays as M3 predicted (≈23 + 3 Action pts); the loss is the hold policy chasing high pairs. Buy 0.1% = V floor 2 (S3). Per plan: no change now |
+| A55 | FAIL † (Δ); PASS use / gain | use 99.7%, round **4.0**, bot gain 13.8, writes 33.9; top: SS→Yahtzee ×1075, SS→Ones ×485; 37% into upper; Δ **−3.0** | Pure option: never using it is Δ ≈ 0, so −3.0 is a policy error. The bot's box estimate undervalues an open Yahtzee at 6–7 dice, so it "gains" 13.8 by dumping an early small straight into Yahtzee and loses more later (sim engineer's diagnosis agrees). Rule text plays fine (37% upper use shows the bonus exclusion matters) |
+| A16 | FAIL † (3 of 5 reworked) | 4p bought: Loophole 1%, Silver Lining 0.4%, Two Pair 0.2%; Tinker 40%, Low Ball 59% ✓. Others: Wild Ones 11, Topsy 18; must-buy Big Family **95**, Huge Straight 90, Twin Triples 85% | Two of the three dead cards are † + V floor (S3); Silver Lining is S2. Must-buy commons unchanged from 004 (holder win 30–32% vs 25%): deferred balance |
+| A24 | PASS | pick 19.4 / 16.9%; jokers/pg 3.81 / 2.88 | Both up on 004 S0; 004's 4p miss is fixed |
+| A10 | PASS | dice max 8 per player (32 d6 at 4p); chips total p95 8, max 11 (supply 12) | `nolimit` would need 20 chips (p95 12): another reason for step2 |
+| A25 | PASS | 2.7 min | |
+
+**Surprises**
+- **S1 The pure-option jokers read negative again (Loophole −3.0, Two Pair −5.6).** Both only add a choice, so rational Δ ≥ 0 (minus a slot). The bot's fixed box estimates are the cause, as in 004 S2: Loophole is burned in r4 (SS → Yahtzee), Two Pair holds pull pairs off better lines. These are not rule findings. Human playtests will give the first real read.
+- **S2 Silver Lining hardly ever triggers.** With 13 boxes in 13 rounds plus joker boxes as spares and 6–7 dice by mid-game, the drafter scratches 0.07 / game at 2p and 0.15 at 4p (M2 assumed 0.26 from 004). Expected value ≈ 0.07 × (10 + 3 Action dice) ≈ +1, whatever X is. This is the Scrapper problem (004 S3) in a new form: a scratch-triggered card is weak when scratches are rare. It is a catch-up card for weaker human players at best. Its box spares also work against it: holding Low Ball or Two Pair makes a scratch even less likely.
+- S3 V floor is self-fulfilling. Loophole, Silver Lining and Two Pair calibrated to V 2.0 (the clip floor), so the 4p bots almost never buy them (≤1%). Their 4p buy rates tell us nothing about the cards.
+- S4 Low Ball's double duty (+12.8, buy 78%) and Tinker's 2-step (+10.3, 2-step on 43% of chips) both work as designed in their first measurement.
+- S5 Scores rose a little on 004 (mirror 390 / 364 vs 384 / 359). No sign that cutting the variant dice and the Pull track cost anything: A1b, A6, A12 and A24 are flat or better.
+
+**What worked:** the plain-dice / dice-owned model (M1 confirmed, jokers-off within 0.6 pts and 0.01 dice), the 3-space board, seats, AP / downtime, the shop, component load (8 d6 and ≤12 chips), Low Ball and Tinker reworks, runtime. **What didn't:** the bot can't play Loophole or Two Pair (S1); Silver Lining's trigger is too rare (S2); the 004 must-buy commons and V-floor dead cards remain (deferred).
+
+**Recommendation: proceed → art (PnP + TTS), rules 0.5.0 as drafted.** Every loop and structure check passes (A50, A1, A1b, A5, A6, A12, A24, A10). The joker misses are either bot artefacts (Loophole, Two Pair) or a deferred balance item (Silver Lining, must-buys), which is what this round deferred. Human playtests are the best next data source for the option jokers the bots can't play. Close `options.tinker` (step2) and `options.silver_lining_x` (10). Art notes: the score sheet needs a Joker-box block (Two Pair, Low Ball, Six / Seven of a Kind, Twin Triples, Huge Straight), a Silver Lining row and a per-box "Loophole: no upper bonus" mark. Components: 8 d6 per player, 12 chips.
+
+**Next iteration (006) recommendations**
+| # | change | key | measure / pass |
+|---|---|---|---|
+| 1 | **Playtest log sheet** (with the PnP): per game, scratches, Loophole (round, rule → box), Two Pair / Low Ball fills, jokers bought per reveal, dice r13, minutes per round | `pnp` | Gives a human reference for S1 / S2 before 006 changes any joker |
+| 2 | **Option-joker bot policy + `mc` bot** (004 #2, carried). Open-box values from remaining rounds and dice owned (fixes the open-Yahtzee undervalue); Loophole kept for gains ≥ a threshold (2nd Yahtzee, late salvage); Two Pair hold priced against kinds / straights | `engine/bots` | A47: every option joker Δ ≥ −2 under `mc` (Loophole, Two Pair, Wild Ones, Topsy, Tinker) |
+| 3 | **Fixed-point calibration** (004 #3, carried), with the V floor applied only after pass 2 | sim | max \|ΔV\| per pass ≤ CI; no reworked card stuck at the floor through policy alone |
+| 4 | **Silver Lining trigger** (S2). Candidates: the holder may scratch voluntarily (M2: ≈+8..+13), or the card also triggers on any box scored ≤ 5. Use playtest scratch counts to choose | `jokers.silver_lining`, `scratch` | Δ +5..+20, 4p buy ≥10% |
+| 5 | **Must-buy commons**: Big Family → uncommon 9 (004 #7, carried); re-measure Huge Straight (90%) and Twin Triples (85%) | `jokers.*` | A16 ≤85%, holder win 4p ≤29% |
+| 6 | Re-judge Wild Ones (11%; 004 cut rule pending) and Topsy (18%) under `mc` | — | Cut Wild Ones if Δ < +5 under `mc` (004 Q3 rule) |
+| 7 | Two Pair and Loophole: retune only if `mc` Δ is out of band (Two Pair +12..+28, Loophole +5..+20) | `jokers.couples`, `jokers.loophole` | — |
+| 8 | Bot ladder extension and board-weight probe (004 #1 / #9, carried) | `engine/bots`, `options` | Optimum interior; set A1 / A1b bands |
+| 9 | J: Long Arms sweep (004 #10, carried) | `jokers_only` | dice r13 ≥5.8 |
+| 10 | Report fix: A50-type checks compare jokers-off to jokers-off rows | `sim` | — |
+
+**Review-gate questions** (recommendation first)
+- Q1 Next stage: **a proceed to art (PnP + TTS) on 0.5.0 as drafted** · b iterate first (006 bot policy before any playtest)
+- Q2 Silver Lining for the playtest: **a ship as is (X 10, forced scratch only) and track it with the playtest log** · b patch before art: the holder may scratch voluntarily (minor → 0.6.0, gift re-sim ≈1 min) · c swap it out of the playtest deck
+- Q3 Must-buy commons (Big Family 95%, Huge Straight 90%, Twin Triples 85%): **a ship as is (balance deferred); note them in the playtest log** · b Big Family → uncommon 9 now (004 #7)
 
 ## Build notes
