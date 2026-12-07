@@ -1,5 +1,5 @@
 # 004 — Dieabolical: bot recalibration, Deep Pockets / Wild Ones / Scrapper
-Status: sim-review | Rules: 0.3.0 → 0.4.0 | Date: 2026-12-06
+Status: iterated | Rules: 0.3.0 → 0.4.0 | Date: 2026-12-06
 
 ## Goal
 Recalibrate the bots' scoring weights so the main drafter is the strongest bot, then re-measure the 0.3.0 board and fix the remaining joker outliers (Deep Pockets must-buy, Wild Ones dead, Scrapper unjudged). Settle the variant dice.
@@ -165,6 +165,7 @@ Recommendation first. Asked at the proposal gate.
 - 2026-12-06 designer (propose): plan drafted; 0.4.0 drafted in README and spec with the user's answers and the recommended seeds (1, 3, 4, 6–10). Designer additions: ladder upper mode `par`, ADD_V ladder includes 0, A1 greedy+ redefinition, archetype bots without scoring deltas (C3), A41–A46, Scrapper + Deep Pockets combo probe, `pull_min_bid` 16 contingency, A34 decision rule with relative guards and scorecard rows.
 
 - 2026-12-06 user (proposal gate): approved. Q1 a (all seeds as drafted), Q2 a (Deep Pockets uncommon 9, d3; sweep order 3 → 2 → 4), Q3 a (strict A34 rule), Q4 a (archetypes drop scoring tweaks; 003 versions as references).
+- 2026-12-07 user (review gate): iterate → 005, a short playtest-ready iteration. Joker balance is deferred until the core loop is locked; next goal is PnP + TTS. Variant dice: cut (Q1 a). Scrapper: replaced (user design, see 005). Board weight (Q4): deferred, not probed in 005. Bot work (seeds 1–3), Big Family retune (7), board-weight probe (9) and J Long Arms (10) deferred.
 
 ## Results
 Source: `sim/reports/004.md` (rules 0.4.0, seed 1, 152 configs / 391k games, 21.8 min on 8 workers, scale 1.0, contingency not triggered). Verdicts are the designer's. † = verdict limited by bot policy, not only the rules (see S2).
