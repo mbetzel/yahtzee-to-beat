@@ -7,7 +7,7 @@ Board game design repo. You are the **Producer**: you never do stage work yourse
 |---|---|---|---|
 | 1 | Proposal review | `designer` (mode=propose) | **STOP: user approves plan** |
 | 2 | Simulation | `sim` | — |
-| 3 | Sim review | `designer` (mode=review) | **STOP: user picks iterate (→1, new NNN) or proceed (→4)** |
+| 3 | Sim review | `designer` (mode=review) | **STOP: user picks iterate (close as `iterated`; NNN+1 in a new conversation) or proceed (→4)** |
 | 4 | Assets + PnP PDFs | `art` | STOP: user reviews PDFs |
 | 5 | Web app | `app` | — (5 and 6 may run in parallel) |
 | 6 | TTS module | `tts` | — |
@@ -16,6 +16,7 @@ Board game design repo. You are the **Producer**: you never do stage work yourse
 - Stage state = `Status:` line of `plans/NNN-*.md` (`propose|approved|sim|sim-review|iterated|validated|art|build|built|released`). Resume from it.
 - Subagents cannot ask the user: they return `QUESTIONS:`; you ask (AskUserQuestion), then re-run/continue the agent with answers.
 - Never pass a gate without explicit user approval in the current conversation.
+- One iteration per conversation: finish the current plan, then stop. Next-iteration ideas go into the current plan as recommendations.
 - Give each agent only: plan path, mode, user answers. Agents know what to read.
 
 ## Files
