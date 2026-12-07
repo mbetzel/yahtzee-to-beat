@@ -9,12 +9,12 @@ from collections import Counter, defaultdict
 from engine import game as g
 from engine.bots import BOTS
 from engine.bots import scripted as sb
-from engine.game import CATS, CONS, DICE, JOKERS, ROUNDS, SPEC
+from engine.game import CARDS, CATS, DICE, JOKERS, ROUNDS, SPEC
 
 HEAVY_EVERY = 4  # option-count / max-box stats on every 4th game only (cost)
 TAGS = ("small", "kinds", "straights", "upper")
 SYNERGY_DICE = {"wild_ones": ("d6odd", 2), "big_family": ("d6even", 3), "kinfolk": ("d6even", 3)}
-PULL_KEYS = ("upgrade_pull", "card:long_arms_1", "card:long_arms_2")
+PULL_KEYS = ("upgrade_pull", *(f"card:{c}" for c in CARDS if c.startswith("long_arms")))
 
 
 def _zero() -> list:
@@ -312,7 +312,7 @@ def play(n: int, names: list, opts: dict, seed: int, heavy: bool, agg: Agg) -> t
             round_bumps[rnd] += 1
             if key in PULL_KEYS:
                 agg.cnt[f"pullbump|{names[oseat]}"] += 1
-            if key.startswith("card:") or key == "shop":
+            if key.startswith("card:"):
                 agg.cnt[f"cardbump|{names[oseat]}"] += 1
         elif k == "eff":
             nm = names[ev[1]]
@@ -349,9 +349,9 @@ def play(n: int, names: list, opts: dict, seed: int, heavy: bool, agg: Agg) -> t
             nm = names[seat]
             agg.cnt[f"buy|{nm}"] += 1
             agg.cnt[f"buyvia|{nm}|{via}"] += 1
-            if cid in CONS:
+            if cid in CARDS:
                 agg.cnt[f"consum|{nm}"] += 1
-                eff = CONS[cid]["effect"]
+                eff = CARDS[cid]["effect"]
                 ck = "pull" if "pull" in eff else ("die" if "gain_die" in eff else "remove")
                 agg.cnt[f"consumkind|{nm}|{ck}"] += 1
                 acquired(seat, rnd, ck)
@@ -457,10 +457,16 @@ def _intent(p) -> str:
 
 
 def run_chunk(task: tuple) -> tuple:
-    """task = (cfg_id, n, names, opts, g0, g1, seed0[, priors]). Returns (cfg_id, Agg, rows)."""
+    """task = (cfg_id, n, names, opts, g0, g1, seed0[, priors[, core]]) -> (cfg_id, Agg, rows).
+
+    priors / core overwrite the new-core joker values and scoring weights (bots/scripted.py) in
+    this worker; the frozen 003 bots keep their own tables.
+    """
     cid, n, names, opts, g0, g1, seed0 = task[:7]
     if len(task) > 7 and task[7]:
         sb.PRIOR.update(task[7])
+    if len(task) > 8 and task[8]:
+        sb.CORE.update(task[8])
     agg = Agg()
     rows = []
     t0 = time.time()

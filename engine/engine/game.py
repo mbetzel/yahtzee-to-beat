@@ -1,4 +1,4 @@
-"""Dieabolical rules v0.3.0 (see README + spec/game.yaml). Pure: all randomness via the passed rng.
+"""Dieabolical rules v0.4.0 (see README + spec/game.yaml). Pure: all randomness via the passed rng.
 
 Round: per player (turn order) pull -> hold -> score; then Action phase (rotation of placement
 turns), Return, resolve tasks (choices), shop refill/refresh, next round.
@@ -9,7 +9,7 @@ Actions are hashable tuples:
   score:   ("score", cat, commit_values)  ("chip", i, delta)  ("flip", i)
            ("scratch", cat, keep_idxs): keep_idxs = hand indices that stay Action dice
   place:   ("place", key, idxs)  ("pass",)
-  resolve: ("gain", dtype) ("drop", dtype) ("buy", card, discard) ("take", discard)
+  resolve: ("gain", dtype) ("drop", dtype) ("take", discard)
            ("seat", pos) ("skip",)
 """
 
@@ -36,24 +36,40 @@ SHOP = SPEC["shop"]
 JO = SPEC["jokers_only"]
 CONS = JO["consumables"]
 JOKERS = SPEC["jokers"]
-SCR = SPEC["scratch_rules"]
+SCR = SPEC["scratch"]
 BASE_BOXES = tuple(CAT[c]["boxes"] if isinstance(CAT[c]["boxes"], int) else 0 for c in CATS)
 OPT_DEFAULT = {k: v[0] for k, v in SPEC["options"].items()}
-TASK_PRIO = {"gain": 1, "drop": 1, "buy": 2, "take": 2, "seat": 3}
-ALL_DICE = 99  # scratch cap "all"
+TASK_PRIO = {"gain": 1, "drop": 1, "take": 2, "seat": 3}
+CHIP_GAIN = 1  # Face chip space: "gain 1 chip" (face_chip_gain closed in 0.4.0)
+
+
+def _expand_consumables() -> dict:
+    """Card id -> consumable def. A consumable with `copies` gets ids `<id>_1 .. <id>_n`; n covers
+    the largest option (`long_arms_copies`) so every card id that can appear is known."""
+    top = {"long_arms": max(SPEC["options"]["long_arms_copies"])}
+    out: dict = {}
+    for cid, c in CONS.items():
+        if "copies" in c:
+            for k in range(1, max(c["copies"], top.get(cid, 0)) + 1):
+                out[f"{cid}_{k}"] = {**c, "base": cid, "idx": k}
+        else:
+            out[cid] = {**c, "base": cid, "idx": 1}
+    return out
+
+
+CARDS = _expand_consumables()
 
 
 @dataclass(frozen=True)
 class Config:
     n: int
     board: str
-    shop_mode: str
-    pull_cost: str
-    seat_space: str
-    face_chip_gain: int
-    scratch_rule: str
-    scrapper_keep: object
     dice_set: str
+    scrapper_keep: int
+    dp_discount: int
+    shop_row_4p: int
+    long_arms_copies: int
+    pull_min_bid: int
     jokers: str
     action_phase: str
 
@@ -66,8 +82,6 @@ def make_config(n: int, **ov) -> Config:
         if k not in o or v not in SPEC["options"][k]:
             raise ValueError(f"bad option {k}={v}")
         o[k] = v
-    if o["board"] == "jokers_only":
-        o["shop_mode"] = "cards"
     return Config(n=n, **o)
 
 
@@ -78,7 +92,7 @@ def jokers_limit(cfg: Config) -> int:
 def row_size(cfg: Config) -> int:
     if cfg.board == "jokers_only":
         return cfg.n + 2  # jokers_only.row = players_plus_2
-    return SHOP["row"]
+    return cfg.shop_row_4p if cfg.n == 4 else SHOP["row"]
 
 
 def dice_types(cfg: Config) -> tuple:
@@ -92,22 +106,24 @@ def supply0(cfg: Config) -> tuple:
     return tuple(sup.get(t, 0) if t in on else 0 for t in DTYPES)
 
 
-def scrapper_in_deck(cfg: Config) -> bool:
-    return SCR[cfg.scratch_rule]["scrapper"] is not None
+def consumable_copies(cfg: Config, base: str) -> int:
+    return cfg.long_arms_copies if base == "long_arms" else CONS[base].get("copies", 1)
 
 
 def deck_cards(cfg: Config) -> list:
     """All cards of the joker deck for this config (before gifts)."""
     if cfg.jokers != "on":
         return []
-    deck = [j for j in JOKERS if j != "scrapper" or scrapper_in_deck(cfg)]
+    deck = list(JOKERS)
     if cfg.board == "jokers_only":
         on = dice_types(cfg)
-        for cid, c in CONS.items():
+        for cid, c in CARDS.items():
             eff = c["effect"]
             if "gain_die" in eff and eff["gain_die"] not in on:
                 continue
             if "remove_die" in eff and cfg.dice_set == "none":
+                continue
+            if c["idx"] > consumable_copies(cfg, c["base"]):
                 continue
             deck.append(cid)
     return deck
@@ -345,9 +361,18 @@ def _score_options(cat: str, vals: tuple, wild: bool) -> dict:
     x = c.get("x", 1)
     maxsum = LIM["commit_max_sum"]
 
-    def put(commit):
+    def put(commit, face=0):
+        """Record a commit. face = the face its wild 1s copy (Wild Ones: they score as it)."""
         commit = tuple(sorted(commit))
-        out[commit] = sum(commit) * x if sc in ("sum", "count_x_face") else sc
+        if sc in ("sum", "count_x_face"):
+            tot = sum(commit)
+            if wild and face > 1:
+                tot += (face - 1) * commit.count(1)
+            val = tot * x
+        else:
+            val = sc
+        if val > out.get(commit, -1):  # a commit fitting two patterns scores the better
+            out[commit] = val
 
     if c["commit"] == "matching":
         f = c["face"]
@@ -390,14 +415,14 @@ def _score_options(cat: str, vals: tuple, wild: bool) -> dict:
                 continue
             pattern = [v] * nat + [1] * deficit
             if c["commit"] == "pattern":
-                put(pattern)
+                put(pattern, v)
                 continue
             rest = list(vals)
             for d in pattern:
                 rest.remove(d)
             rest.sort(reverse=True)
             for k in range(0, min(len(rest), maxsum - k0) + 1):
-                put(pattern + rest[:k])
+                put(pattern + rest[:k], v)
         return out
     for t in _groups(cnt, kind, wild):
         put(t)
@@ -446,21 +471,20 @@ def points(f: Fx, cat: str, commit: tuple, base: int, n_action: int, detail: boo
 
 
 def scratch_cap(cfg: Config, p: Player, can_score: bool):
-    """Rolled dice that may stay Action dice if `p` scratches now (ALL_DICE = all); None = illegal.
+    """Rolled dice that may stay Action dice if `p` scratches now; None = illegal.
 
-    Voluntary scratch per `scratch_rules` (base, or the Scrapper entry for its holder). A
-    non-voluntary scratch is a forced zero: only when no open box can score.
+    Base: only a forced zero (no open box can score), keeping `scratch.base.action_max`. The
+    Scrapper holder may scratch any time and keeps up to `options.scrapper_keep` (also on a
+    forced zero).
     """
-    r = SCR[cfg.scratch_rule]
-    ent = r["base"]
-    if r["scrapper"] is not None and fx(p.jokers).scrapper:
-        ent = r["scrapper"]
+    ent = SCR["base"]
+    k = ent["action_max"]
+    if fx(p.jokers).scrapper:
+        ent = SCR["scrapper"]
+        k = cfg.scrapper_keep
     if can_score and not ent["voluntary"]:
         return None
-    k = ent["action_max"]
-    if k == "keep":
-        k = cfg.scrapper_keep
-    return ALL_DICE if k == "all" else int(k)
+    return int(k)
 
 
 def can_score(p: Player) -> bool:
@@ -526,22 +550,18 @@ def _unit(key: str) -> str:
 
 
 def is_shared(cfg: Config, name: str) -> bool:
-    return name in ("turn_order", "cash_in") or (name == "shop" and cfg.shop_mode == "shared")
+    return SP.get(name, {}).get("shared", False)
 
 
 def _space_on(cfg: Config, name: str) -> bool:
     w = SP[name]["when"]
-    return (
-        w == "always"
-        or (w == "dice" and cfg.dice_set != "none")
-        or (w == "seat_separate" and cfg.seat_space == "separate")
-    )
+    return w == "always" or (w == "dice" and cfg.dice_set != "none")
 
 
 @cache
 def static_keys(cfg: Config) -> tuple:
     if cfg.board == "jokers_only":
-        names = [*JO["spaces"], "turn_order"]
+        names = list(JO["spaces"])
     else:
         names = list(SP)
     keys = []
@@ -550,30 +570,31 @@ def static_keys(cfg: Config) -> tuple:
             continue
         n = SP[sp].get("slots", {}).get(cfg.n, 1)
         keys += [sp if i == 0 else f"{sp}#{i}" for i in range(n)]
-    if cfg.board == "spaces" and cfg.jokers == "on" and cfg.shop_mode == "shared":
-        keys.append("shop")
     return tuple(keys)
 
 
 def space_keys(s: State) -> tuple:
     cfg = s.cfg
-    if cfg.jokers == "on" and cfg.shop_mode == "cards":
+    if cfg.jokers == "on":
         return static_keys(cfg) + tuple(f"card:{c}" for c in s.row)
     return static_keys(cfg)
 
 
+def pull_discount(cfg: Config, p: Player) -> int:
+    return cfg.dp_discount if "deep_pockets" in p.jokers else 0
+
+
 def pull_min_bid(cfg: Config, p: Player) -> int:
-    c = SPEC["pull_cost"][cfg.pull_cost]
-    return max(0, c["min_bid"] + c.get("step", 0) * p.upgrades - fx(p.jokers).pull_discount)
+    return max(0, cfg.pull_min_bid - pull_discount(cfg, p))
 
 
 def card_cost(cfg: Config, cid: str, p: Player | None = None) -> int:
-    base = JOKERS[cid]["cost"] if cid in JOKERS else CONS[cid]["cost"]
+    base = JOKERS[cid]["cost"] if cid in JOKERS else CARDS[cid]["cost"]
     return pull_min_bid(cfg, p) if base == "pull" else base
 
 
 def _is_pull_card(cid: str) -> bool:
-    return cid in CONS and "pull" in CONS[cid]["effect"]
+    return cid in CARDS and "pull" in CARDS[cid]["effect"]
 
 
 def open_spaces(s: State, seat: int) -> list:
@@ -586,11 +607,7 @@ def open_spaces(s: State, seat: int) -> list:
             continue
         name = _name(key)
         need = 0
-        if name == "shop":
-            if not s.row:
-                continue
-            need = min(card_cost(cfg, c, p) for c in s.row)
-        elif name == "card":
+        if name == "card":
             cid = key[5:]
             if _is_pull_card(cid) and p.pull >= pull_max_for(p):
                 continue
@@ -622,7 +639,8 @@ def new_game(
     gifts: dict | None = None,
     draft: bool = True,
 ) -> State:
-    """gifts: {seat: joker id | "pull"} given at setup (probes); any gift skips the start draft."""
+    """gifts: {seat: joker id | "pull" | tuple of ids} given at setup (probes); any gift skips
+    the start draft."""
     cfg = make_config(n_players, **(options or {}))
     st = SPEC["setup"]
     cur = tuple(sorted(t for t, k in st["current"].items() for _ in range(k)))
@@ -640,9 +658,11 @@ def new_game(
                 players[seat], pull=min(players[seat].pull + 1, LIM["pull_max"])
             )
             continue
-        if jid in deck:
-            deck.remove(jid)
-        players[seat] = replace(players[seat], jokers=(jid,))
+        ids = (jid,) if isinstance(jid, str) else tuple(jid)
+        for j in ids:
+            if j in deck:
+                deck.remove(j)
+        players[seat] = replace(players[seat], jokers=tuple(sorted(ids)))
     rng.shuffle(deck)
     s = State(
         cfg,
@@ -718,7 +738,7 @@ def _roll(types, rng) -> tuple:
 
 # ---------------------------------------------------------------- legal
 def discard_options(s: State, p: Player, cid: str) -> list:
-    if cid in CONS or len(p.jokers) < jokers_limit(s.cfg):
+    if cid in CARDS or len(p.jokers) < jokers_limit(s.cfg):
         return [""]
     return list(p.jokers)
 
@@ -795,13 +815,6 @@ def task_legal(s: State) -> list:
         if pool_size(p) <= LIM["pool_min"]:
             return [("skip",)]
         return [("drop", d) for d in sorted(set(p.current + p.nxt))]
-    if kind == "buy":
-        bid = t[2]
-        out = [("skip",)]
-        for cid in s.row:
-            if card_cost(s.cfg, cid, p) <= bid:
-                out += [("buy", cid, d) for d in discard_options(s, p, cid)]
-        return out
     if kind == "take":
         cid = t[2]
         return [("take", d) for d in discard_options(s, p, cid)] + [("skip",)]
@@ -1102,9 +1115,9 @@ def _acquire(s, seat, cid, disc, via, bid) -> State:
     row = tuple(c for c in s.row if c != cid)
     discard = list(s.discard)
     s = replace(s, row=row, bought=True)
-    if cid in CONS:
+    if cid in CARDS:
         discard.append(cid)
-        eff = CONS[cid]["effect"]
+        eff = CARDS[cid]["effect"]
         if "gain_die" in eff:
             ti = DTYPES.index(eff["gain_die"])
             if s.supply[ti] > 0:
@@ -1127,6 +1140,8 @@ def _acquire(s, seat, cid, disc, via, bid) -> State:
             discard.append(disc)
         jk.append(cid)
         p = replace(p, jokers=tuple(sorted(jk)))
+        if disc and JOKERS[disc]["effect"].get("on_loss") == "pull_to_max":
+            p = replace(p, pull=min(p.pull, pull_max_for(p)))  # Deep Pockets lost
     s = replace(_set(s, seat, p), discard=tuple(discard))
     return _log(s, ("acq", seat, s.round, cid, via, disc, bid))
 
@@ -1137,7 +1152,6 @@ def _start_resolve(s: State, rng) -> State:
     sup = list(s.supply)
     tasks = []
     order = {x: i for i, x in enumerate(s.order)}
-    gain = s.cfg.face_chip_gain
     for key, stacks in s.board.items():
         name = _name(key)
         for seat, dice in stacks:
@@ -1152,11 +1166,10 @@ def _start_resolve(s: State, rng) -> State:
                 )
                 s = _log(s, ("pullup", seat, s.round, name, bid))
             elif name == "face_chip":
-                pl[seat] = replace(p, chips=min(p.chips + gain, chips_cap(p)))
+                pl[seat] = replace(p, chips=min(p.chips + CHIP_GAIN, chips_cap(p)))
             elif name == "cash_in":
                 pl[seat] = replace(p, bonus=p.bonus + bid // 2)
-                if s.cfg.seat_space == "merged":
-                    tasks.append((3, -bid, order[seat], ("seat", seat, bid)))
+                tasks.append((3, -bid, order[seat], ("seat", seat, bid)))
             elif name == "add_die":
                 tasks.append((1, -bid, order[seat], ("gain", seat)))
                 s = _log(
@@ -1170,12 +1183,8 @@ def _start_resolve(s: State, rng) -> State:
                 )
             elif name == "remove_die":
                 tasks.append((1, -bid, order[seat], ("drop", seat, 1)))
-            elif name == "shop":
-                tasks.append((2, -bid, order[seat], ("buy", seat, bid)))
             elif name == "card":
                 tasks.append((2, s.row.index(key[5:]), 0, ("take", seat, key[5:], bid)))
-            elif name == "turn_order":
-                tasks.append((3, -bid, order[seat], ("seat", seat, bid)))
     for seat, p in enumerate(pl):
         back = tuple(t for t, _ in p.action)
         pl[seat] = replace(p, nxt=tuple(sorted(p.nxt + back)), action=())
@@ -1205,10 +1214,6 @@ def _run_tasks(s: State, rng) -> State:
             continue
         if kind == "gain" and not any(s.supply):
             s = replace(s, tasks=s.tasks[1:])
-            continue
-        if kind == "buy" and not any(card_cost(s.cfg, c, p) <= t[2] for c in s.row):
-            s = replace(s, tasks=s.tasks[1:])
-            s = _log(s, ("shopbuy", seat, s.round, "", t[2], len(s.row)))
             continue
         if kind == "seat" and s.cfg.n - len(s.picks) == 1:
             taken = {x[1] for x in s.picks}
@@ -1251,13 +1256,6 @@ def _apply_task(s, seat, p, a, rng):
             p2 = replace(p2, chips=min(p2.chips + t[2], chips_cap(p2)))
             s = replace(_set(s, seat, p2), supply=tuple(sup))
             s = _log(s, ("res", seat, s.round, "remove_die", 0, a[1]))
-    elif kind == "buy":
-        if a[0] == "buy":
-            nrow = len(s.row)
-            s = _acquire(s, seat, a[1], a[2], "shop", t[2])
-            s = _log(s, ("shopbuy", seat, s.round, a[1], t[2], nrow))
-        else:
-            s = _log(s, ("shopbuy", seat, s.round, "", t[2], len(s.row)))
     elif kind == "take":
         if a[0] == "take":
             s = _acquire(s, seat, t[2], a[1], "card", t[3])
