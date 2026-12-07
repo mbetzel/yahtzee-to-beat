@@ -1,5 +1,5 @@
 # 005 — Dieabolical: playtest build (plain dice, joker reworks)
-Status: validated | Rules: 0.4.0 → 0.5.0 | Date: 2026-12-07
+Status: art | Rules: 0.4.0 → 0.5.0 | Date: 2026-12-07
 
 ## Goal
 Lock an initial game loop and mechanic set for physical playtesting: cut the variant dice, rework the dead or dull jokers to the user's designs, run a quick sanity sim (no balance ladder), then build PnP + TTS. Fine joker balance is deferred to a later iteration.
@@ -160,3 +160,16 @@ Source: `sim/reports/005.md` (rules 0.5.0, seed 1, 23 configs / 54k games, 2.7 m
 - Q3 Must-buy commons (Big Family 95%, Huge Straight 90%, Twin Triples 85%): **a ship as is (balance deferred); note them in the playtest log** · b Big Family → uncommon 9 now (004 #7)
 
 ## Build notes
+**art + pnp (rules 0.5.0), 2026-12-07.** `make art pnp` (deps: `uv` group `build`: cairosvg, weasyprint, markdown, pypdf; Makefile art/pnp run `uv run --group build`). All art is SVG from `art/render.py` (+ `art/svg.py` toolkit, `art/style.py` palette); numbers from spec, card wording from README's Jokers table.
+| output | contents |
+|---|---|
+| `dist/pnp/components-{letter,a4}.pdf` (13 pp) | p1 checklist · p2–7 cards: 4×2 landscape, fronts then mirrored backs (duplex long edge), gutterless grid, 3 mm outer bleed + crop marks · p8 Action board 250×175 · p9–10 4 player boards 186×116 · p11 12 face chips (25.4 mm punch) + 4 seat tiles · p12 score sheet · p13 playtest log |
+| `dist/pnp/rules.pdf` (Letter, 24 mm side margins: prints on A4) | README minus dev footer and "Sim comparisons"; spec keys replaced by values; scoring table generated from `categories` |
+| `dist/img/` | `card-<id>.png` 200 dpi (19 jokers, long_arms, blank, back), `cards-sheet.png` TTS 7×4, 580×812/card, slot 28 = back, index in `cards-sheet.txt`; `action-board`, `player-board`, `score-sheet`, `chip`, `seat-1..4`, `d6-1..6` |
+
+- Score sheet: 4 player columns; UPPER / LOWER / JOKER BOXES bands; an **L tick** in every box (Loophole; legend: in Ones–Sixes it counts 0 toward the bonus; Upper bonus row says "not counting L boxes"); joker-box reference line; 4 Joker rows (`score_sheet.joker_rows`) with a name line; dedicated **Silver Lining** row ("0s __ × 10"); Cash in running total; TOTAL.
+- Playtest log (one per game): minutes per round 1–13; per player: scratches, Silver Lining, Loophole (round, rule → box, points), Big Family / Huge Straight / Twin Triples bought, Two Pair / Low Ball fills, dice in r13, jokers at end; shop watch (revealed / taken / bid / # bids) for 6 cards; notes.
+- Not in spec components, added as aids: 4 seat tiles (turn order), blank write-in jokers (3 in PnP, 6 in the TTS sheet filler).
+- Colour never alone: tiers = colour + word + shape (common circle, uncommon diamond, variant square); board spaces and score-sheet sections = colour + title (+ shape); Action dice shown dashed with a caption.
+- Review: all pages viewed rasterised from the PDFs. Fixed: rich text spacing (cairo raster ~6% wider than TrueType advances → `svg.SLACK` 1.07, bold via `<tspan>`), card text 8 → 9 pt, Face chip / player-board overflow, A4 crop marks vs header, nested markdown lists, unresolved `spec` keys in rules.
+- Known gaps: card text is README wording (long cards Wild Ones / Long Arms at ≈9 pt fill the card); 4 Joker rows can be too few (Big Family + 3 box jokers = 5 boxes); no round tracker (round = boxes filled).

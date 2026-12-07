@@ -3,6 +3,6 @@ engine: 0.5.0  # sim
 sim: 0.5.0     # sim
 server: 0.0.0  # app
 web: 0.0.0     # app
-art: 0.0.0     # art
-pnp: 0.0.0     # art
+art: 0.5.0     # art
+pnp: 0.5.0     # art
 tts: 0.0.0     # tts
