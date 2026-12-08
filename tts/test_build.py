@@ -35,6 +35,10 @@ def _images(save):
         ci = o.get("CustomImage")
         if ci and ci.get("ImageURL"):
             yield ci["ImageURL"]
+        cm = o.get("CustomMesh")
+        if cm:
+            yield cm["MeshURL"]
+            yield cm["DiffuseURL"]
         for d in (o.get("CustomDeck") or {}).values():
             yield d["FaceURL"]
             yield d["BackURL"]
@@ -59,8 +63,8 @@ def test_images_exist():
     urls = set(_images(save))
     assert urls
     for u in urls:
-        assert u.startswith(tts_build.IMG_URL), u
-        assert (ROOT / "dist" / "img" / u[len(tts_build.IMG_URL) :]).is_file(), u
+        assert u.startswith(tts_build.RAW_URL), u
+        assert (ROOT / "dist" / u[len(tts_build.RAW_URL) :]).is_file(), u
 
 
 def test_components_match_spec():
@@ -86,6 +90,15 @@ def _png_size(obj):
     return struct.unpack(">II", (ROOT / "dist" / "img" / name).read_bytes()[16:24])
 
 
+def _obj_size(o):
+    pts = [
+        [float(c) for c in ln.split()[1:]]
+        for ln in (ROOT / "dist" / "tts" / tts_build.SHEET_MESH).read_text().splitlines()
+        if ln.startswith("v ")
+    ]
+    return [max(p[i] for p in pts) - min(p[i] for p in pts) for i in range(3)]
+
+
 def _size(o):
     """Unrotated (width, depth). A stretched tile is 2 * aspect * scaleX by 2 * scaleZ."""
     t = o["Transform"]
@@ -94,6 +107,9 @@ def _size(o):
         return 2 * iw / ih * t["scaleX"], 2 * t["scaleZ"]
     if o["Name"] == "ScriptingTrigger":
         return t["scaleX"], t["scaleZ"]
+    if o["Name"] == "Custom_Model":
+        sx, _, sz = _obj_size(o)
+        return sx * t["scaleX"], sz * t["scaleZ"]
     return {"Deck": CARD, "Bag": BAG}[o["Name"]]
 
 
@@ -134,6 +150,12 @@ def test_tiles_not_distorted_and_sheet_locked():
         assert _size(objs[name])[0] == pytest.approx(w, abs=0.01), name
     sheet = objs["Score sheet (4 columns; draw on it with the pen / drawing tool)"]
     assert _size(sheet)[0] == pytest.approx(11.15, abs=0.01)
+    # pen strokes are stored in the object's local space: any scale other than 1 thickens them
+    assert sheet["Name"] == "Custom_Model"
+    assert [sheet["Transform"][k] for k in ("scaleX", "scaleY", "scaleZ")] == [1, 1, 1]
+    assert (ROOT / "dist" / "tts" / tts_build.SHEET_MESH).read_text() == tts_build.sheet_obj(
+        tts_build.SHEET[2], tts_build.SHEET[2] * tts_build.SHEET[1] / tts_build.SHEET[0]
+    ), "run make tts: dist/tts/score-sheet.obj is stale"
     assert sheet["Locked"]  # the pen only draws on locked objects
 
 

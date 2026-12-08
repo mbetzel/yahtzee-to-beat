@@ -47,31 +47,29 @@
   },
   {
    "GUID": "947742",
-   "Name": "Custom_Tile",
+   "Name": "Custom_Model",
    "Nickname": "Score sheet (4 columns; draw on it with the pen / drawing tool)",
    "Locked": true,
    "Transform": {
     "posX": 14.1,
-    "posY": 0.9,
+    "posY": 1.0,
     "posZ": 0,
     "rotX": 0,
-    "rotY": 180,
+    "rotY": 0,
     "rotZ": 0,
-    "scaleX": 7.497927807486632,
+    "scaleX": 1,
     "scaleY": 1,
-    "scaleZ": 7.497927807486632
+    "scaleZ": 1
    },
-   "CustomImage": {
-    "ImageURL": "https://raw.githubusercontent.com/mbetzel/yahtzee-to-beat/main/dist/img/score-sheet.png",
-    "ImageSecondaryURL": "",
-    "ImageScalar": 1.0,
-    "WidthScale": 0.0,
-    "CustomTile": {
-     "Type": 0,
-     "Thickness": 0.2,
-     "Stackable": false,
-     "Stretch": true
-    }
+   "CustomMesh": {
+    "MeshURL": "https://raw.githubusercontent.com/mbetzel/yahtzee-to-beat/main/dist/tts/score-sheet.obj",
+    "DiffuseURL": "https://raw.githubusercontent.com/mbetzel/yahtzee-to-beat/main/dist/img/score-sheet.png",
+    "NormalURL": "",
+    "ColliderURL": "https://raw.githubusercontent.com/mbetzel/yahtzee-to-beat/main/dist/tts/score-sheet.obj",
+    "Convex": false,
+    "MaterialIndex": 3,
+    "TypeIndex": 0,
+    "CastShadows": false
    }
   },
   {
