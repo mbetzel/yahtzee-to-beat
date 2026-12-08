@@ -1,8 +1,9 @@
 """Assemble dist/tts/<name>.json from template.json + lua/ + spec. `uv run python tts/build.py`.
 
-Layout units are TTS world units. TILE_UNIT is the assumed edge of a Custom_Tile at scale 1
-(tune here if boards look the wrong size in TTS; the Lua adapts its slots to the real size,
-but the saved positions use this value).
+Layout units are TTS world units. Measured in TTS: a Custom_Tile with Stretch renders
+width = TILE_UNIT * image aspect * scaleX and depth = TILE_UNIT * scaleZ (so scale uniformly),
+and its image reads upright from the -z side (Red) at rotY = ART_YAW.
+Seat "yaw" below is the direction that player faces (Red = 0).
 """
 
 import hashlib
@@ -18,23 +19,35 @@ ROOT = Path(__file__).resolve().parents[1]
 TTS = ROOT / "tts"
 IMG_URL = "https://raw.githubusercontent.com/mbetzel/yahtzee-to-beat/main/dist/img/"
 TILE_UNIT = 2.0
+RAW_URL = "https://raw.githubusercontent.com/mbetzel/yahtzee-to-beat/main/dist/"
+SHEET_MESH = "score-sheet.obj"  # hosted in dist/tts/; must be on main before TTS can load it
+SHEET_THICK = 0.1
+ART_YAW = 180
+# Global menu: a draggable, collapsible panel on the right edge (clear of the chat, the player
+# list and the left toolbars of stable and beta). One copy per seat colour plus one for the
+# other colours, so Hide/Show only affects the player who pressed it.
+MENU_W, MENU_H, MENU_H_MIN = 280, 430, 40
+OTHER_COLORS = "White|Brown|Orange|Teal|Purple|Pink|Grey|Black"
 
 # image px sizes (dist/img) -> world size in units (width, depth)
 ACTION = (1969, 1378, 16.0)
 PBOARD = (1465, 914, 11.0)
-SHEET = (1122, 1509, 6.0)
+SHEET = (1122, 1509, 11.15)  # as big as the free felt east of the action board allows
 SHOP_PITCH = 2.7
 SHOP_Z = ACTION[2] * ACTION[1] / ACTION[0] / 2 + 1.8
 DECK_POS = {"x": -11.0, "z": SHOP_Z}
-DISCARD_POS = {"x": 11.0, "z": SHOP_Z}
-LONGARMS_POS = {"x": -11.0, "z": SHOP_Z + 4.0}
+DISCARD_POS = {"x": -14.5, "z": SHOP_Z}
+LONGARMS_POS = {"x": -18.0, "z": SHOP_Z}
+JOKER_AREA_W = 10.0  # beside each board, to its owner's right: room for 4 cards in a row
+JOKER_AREA_GAP = 0.4
 
-# seat colour, board centre (x, z), board yaw, camera yaw
+# seat colour, board centre (x, z), yaw, hand zone centre (x, z; beyond the rim)
+# the felt of Table_RPG is about x +-28, z +-18.3: keep boards inside it
 SEATS = [
-    ("Red", (0.0, -18.0), 0, 0),
-    ("Blue", (-24.0, 0.0), 90, 90),
-    ("Green", (0.0, 18.0), 180, 180),
-    ("Yellow", (24.0, 0.0), 270, 270),
+    ("Red", (0.0, -13.8), 0, (0.0, -25.0)),
+    ("Blue", (-23.5, 0.0), 90, (-31.0, 0.0)),
+    ("Green", (0.0, 13.8), 180, (0.0, 25.0)),
+    ("Yellow", (23.5, 0.0), 270, (31.0, 0.0)),
 ]
 RGB = {
     "Red": (0.86, 0.15, 0.15),
@@ -63,13 +76,15 @@ def tf(x=0.0, y=1.0, z=0.0, rot=(0, 0, 0), scale=(1, 1, 1)) -> dict:
     }
 
 
-def tile(name, image, x, z, yaw, w, h, kind=0, thick=0.2, y=1.0, locked=True, nick=None) -> dict:
+def tile(name, image, x, z, yaw, h, kind=0, thick=0.2, y=1.0, locked=True, nick=None) -> dict:
+    """Flat tile `h` units deep (width follows the image aspect), upright for a viewer at `yaw`."""
+    s = h / TILE_UNIT
     return {
         "GUID": guid(name),
         "Name": "Custom_Tile",
         "Nickname": nick or name,
         "Locked": locked,
-        "Transform": tf(x, y, z, (0, yaw, 0), (w / TILE_UNIT, 1, h / TILE_UNIT)),
+        "Transform": tf(x, y, z, (0, (yaw + ART_YAW) % 360, 0), (s, 1, s)),
         "CustomImage": {
             "ImageURL": IMG_URL + image,
             "ImageSecondaryURL": "",
@@ -90,7 +105,87 @@ def zone(name, x, z, sx, sz, y=2.5) -> dict:
     }
 
 
+def menu_ids() -> dict[str, str]:
+    """Menu panel id suffix -> players who see it."""
+    return {**{s[0]: s[0] for s in SEATS}, "Other": OTHER_COLORS}
+
+
+def xml_ui() -> str:
+    head, tmpl = (TTS / "lua" / "ui.xml").read_text().split("<!-- TEMPLATE")
+    tmpl = tmpl.split("-->", 1)[1].strip()
+    sizes = {"@W@": str(MENU_W), "@H@": str(MENU_H)}
+    panels = []
+    for ident, vis in menu_ids().items():
+        p = tmpl.replace("@ID@", ident).replace("@VIS@", vis)
+        for k, v in sizes.items():
+            p = p.replace(k, v)
+        panels.append(p)
+    return head + "\n".join(panels) + "\n"
+
+
+def sheet_obj(w: float, d: float, t: float = SHEET_THICK) -> str:
+    """Flat box w x t x d centred on the origin, scale 1. Why not a Custom_Tile: TTS stores a pen
+    stroke in the local space of the object it starts on, so a tile scaled by s draws s times
+    too thick. Top face carries the art, upright for a viewer at -z (v: up = +z). TTS negates x
+    when it imports an OBJ, so u runs right to left in the file (u = 1 at -x) to read left to
+    right in the game. Emitted with both windings so either handedness shows it."""
+    x, y, z = w / 2, t / 2, d / 2
+    v = [
+        (-x, y, -z),
+        (x, y, -z),
+        (x, y, z),
+        (-x, y, z),
+        (-x, -y, -z),
+        (x, -y, -z),
+        (x, -y, z),
+        (-x, -y, z),
+    ]
+    out = ["# score sheet, generated by tts/build.py"]
+    out += [f"v {a:.4f} {b:.4f} {c:.4f}" for a, b, c in v]
+    out += [
+        "vt 1 0",
+        "vt 0 0",
+        "vt 0 1",
+        "vt 1 1",
+        "vn 0 1 0",
+        "vn 0 -1 0",
+        "vn 1 0 0",
+        "vn -1 0 0",
+        "vn 0 0 1",
+        "vn 0 0 -1",
+    ]
+    # (vertex, uv) per face; top = y+ (ccw seen from above), bottom, 4 sides
+    top = [(1, 1), (4, 4), (3, 3), (2, 2)]  # -x-z, -x+z, +x+z, +x-z
+    faces = [(top, 1), (top[::-1], 1), ([(5, 1), (6, 2), (7, 3), (8, 4)], 2)]
+    for a, b, n in ((1, 2, 6), (2, 3, 3), (3, 4, 5), (4, 1, 4)):
+        faces.append(([(a, 1), (b, 2), (b + 4, 3), (a + 4, 4)], n))
+    out += ["f " + " ".join(f"{vi}/{ti}/{n}" for vi, ti in f) for f, n in faces]
+    return "\n".join(out) + "\n"
+
+
+def sheet_model(name, x, z, w, d, nick) -> dict:
+    mesh = RAW_URL + "tts/" + SHEET_MESH
+    return {
+        "GUID": guid(name),
+        "Name": "Custom_Model",
+        "Nickname": nick,
+        "Locked": True,  # the pen only draws on locked objects
+        "Transform": tf(x, 1.0, z, (0, 0, 0), (1, 1, 1)),
+        "CustomMesh": {
+            "MeshURL": mesh,
+            "DiffuseURL": IMG_URL + "score-sheet.png",
+            "NormalURL": "",
+            "ColliderURL": mesh,
+            "Convex": False,
+            "MaterialIndex": 3,
+            "TypeIndex": 0,
+            "CastShadows": False,
+        },
+    }
+
+
 def board_point(cx, cz, yaw, fx, fy, w, h) -> tuple[float, float]:
+    """World (x, z) of image fraction (fx, fy) on a w x h tile (outside 0..1 = beside it)."""
     lx, lz = (fx - 0.5) * w, (0.5 - fy) * h
     t = math.radians(yaw)
     return cx + lx * math.cos(t) + lz * math.sin(t), cz - lx * math.sin(t) + lz * math.cos(t)
@@ -221,30 +316,25 @@ def build() -> dict:
     save = json.loads((TTS / "template.json").read_text())
     objs: list[dict] = []
     pw, ph = PBOARD[2], PBOARD[2] * PBOARD[1] / PBOARD[0]
-    aw, ah = ACTION[2], ACTION[2] * ACTION[1] / ACTION[0]
-    sw, sh = SHEET[2], SHEET[2] * SHEET[1] / SHEET[0]
+    ah = ACTION[2] * ACTION[1] / ACTION[0]
+    sh = SHEET[2] * SHEET[1] / SHEET[0]
     n_players = SPEC["players"]["max"]
     d6 = SPEC["components"]["d6_per_player"]
 
+    objs.append(tile("Action board", "action-board.png", 0, 0, 0, ah, nick="Action board", y=0.9))
     objs.append(
-        tile("Action board", "action-board.png", 0, 0, 0, aw, ah, nick="Action board", y=0.9)
-    )
-    objs.append(
-        tile(
+        sheet_model(
             "Score sheet",
-            "score-sheet.png",
-            12.5,
+            14.1,
             0,
-            0,
-            sw,
+            SHEET[2],
             sh,
-            nick="Score sheet (4 columns; draw with the pencil)",
-            y=0.9,
+            "Score sheet (4 columns; draw on it with the pen / drawing tool)",
         )
     )
 
     seats = []
-    for color, (cx, cz), yaw, cam_yaw in SEATS:
+    for color, (cx, cz), yaw, (hx, hz) in SEATS:
         objs.append(
             tile(
                 f"Board {color}",
@@ -252,23 +342,15 @@ def build() -> dict:
                 cx,
                 cz,
                 yaw,
-                pw,
                 ph,
                 nick=f"Player board {color}",
                 y=0.9,
             )
         )
-        # joker area: inner side of the board, hand zone: outer side
-        t = math.radians(yaw)
-        ix, iz = (
-            math.sin(t),
-            math.cos(t),
-        )  # board "up" direction in the world (toward its owner's far side)
-        # the player sits on the outer side; "inner" (toward table centre) is the image top
-        jx, jz = cx + ix * (ph / 2 + 2.3), cz + iz * (ph / 2 + 2.3)
-        horiz = yaw in (0, 180)
-        objs.append(zone(f"Jokers {color}", jx, jz, pw if horiz else 4.0, 4.0 if horiz else pw))
-        hx, hz = cx - ix * (ph / 2 + 3.5), cz - iz * (ph / 2 + 3.5)
+        fx = 1 + (JOKER_AREA_GAP + JOKER_AREA_W / 2) / pw
+        jx, jz = board_point(cx, cz, yaw, fx, 0.5, pw, ph)
+        jw, jd = (JOKER_AREA_W, ph) if yaw in (0, 180) else (ph, JOKER_AREA_W)
+        objs.append(zone(f"Jokers {color}", jx, jz, jw, jd))
         objs.append(
             {
                 "GUID": guid(f"Hand {color}"),
@@ -303,7 +385,7 @@ def build() -> dict:
                 "board": guid(f"Board {color}"),
                 "jokers": guid(f"Jokers {color}"),
                 "dice": dice_guids,
-                "cam": {"x": cx, "z": cz, "yaw": cam_yaw},
+                "cam": {"x": cx, "z": cz, "yaw": yaw},
             }
         )
 
@@ -316,7 +398,6 @@ def build() -> dict:
                 -12.5,
                 -3.6 + 2.4 * k,
                 0,
-                1.6,
                 1.6,
                 locked=False,
                 nick=f"Seat {k + 1}",
@@ -331,7 +412,6 @@ def build() -> dict:
             0,
             0,
             0,
-            1.0,
             1.0,
             kind=2,
             thick=0.12,
@@ -358,8 +438,9 @@ def build() -> dict:
     del n_players
 
     layout = {
-        "tile_unit": TILE_UNIT,
-        "action": guid("Action board"),
+        "art_yaw": ART_YAW,
+        "menu": {"ids": list(menu_ids()), "h": MENU_H, "h_min": MENU_H_MIN},
+        "board": {"w": pw, "h": ph},
         "seats": seats,
         "zone_deck": guid("Zone deck"),
         "zone_discard": guid("Zone discard"),
@@ -375,12 +456,13 @@ def build() -> dict:
         f'RULES_VERSION = "{RULES_VERSION}"\nSPEC = {lua(spec_subset())}\nLAYOUT = {lua(layout)}\n'
     )
     save["LuaScript"] = header + (TTS / "lua" / "global.lua").read_text()
-    save["XmlUI"] = (TTS / "lua" / "ui.xml").read_text()
+    save["XmlUI"] = xml_ui()
     save["Rules"] = (ROOT / "README.md").read_text()
     save["SaveName"] = f"{SPEC['name']} v{RULES_VERSION}"
     save["Note"] = (
-        "Sit in Red, Blue, Green or Yellow. Menu at top left: 1 deal starting jokers, keep one, "
-        "return the other to the deck, 2 Start. Needs dist/img on GitHub main."
+        "Sit in Red, Blue, Green or Yellow. Menu on the right edge (drag its title; Hide/Show "
+        "collapses it): 1 deal starting jokers, keep one, return the other to the deck, "
+        "2 Start. Needs dist/img on GitHub main."
     )
     return save
 
@@ -388,6 +470,8 @@ def build() -> dict:
 def main(out: Path = ROOT / "dist" / "tts" / "yahtzee-to-beat.json") -> None:
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(build(), indent=1))
+    sw, sd = SHEET[2], SHEET[2] * SHEET[1] / SHEET[0]
+    (ROOT / "dist" / "tts" / SHEET_MESH).write_text(sheet_obj(sw, sd))
     print(out)
 
 

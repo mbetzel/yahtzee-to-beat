@@ -30,20 +30,15 @@ local function seatedSeats()
   return out
 end
 
--- ---------- geometry (adapts to the real tile size) ----------
-local U
-local function unit()
-  if not U then
-    local a = getObjectFromGUID(LAYOUT.action)
-    U = a.getBounds().size.x / a.getScale().x
-  end
-  return U
-end
-
+-- ---------- geometry ----------
+-- World point of player-board image fraction (fx, fy), from the board's position and yaw
+-- (world sizes come from build.py; the art is upright for its owner at rotY - art_yaw).
 local function boardPoint(s, fx, fy, lift)
   local b = getObjectFromGUID(s.board)
-  local u = unit()
-  return b.positionToWorld({x = (fx - 0.5) * u, y = lift or 0.6, z = (0.5 - fy) * u})
+  local p, t = b.getPosition(), math.rad(b.getRotation().y - LAYOUT.art_yaw)
+  local lx, lz = (fx - 0.5) * LAYOUT.board.w, (0.5 - fy) * LAYOUT.board.h
+  return {x = p.x + lx * math.cos(t) + lz * math.sin(t), y = p.y + lift,
+          z = p.z - lx * math.sin(t) + lz * math.cos(t)}
 end
 
 local function frames(n)
@@ -57,10 +52,26 @@ local function ownedOf(color)
   return state.owned[color] or SPEC.setup.dice
 end
 
+-- menu panels: one per seat colour + "Other" (build.py); Hide/Show is per player
+local function menuId(color)
+  return seatFor(color) and color or "Other"
+end
+
 local function updateRoundText()
   local t = "Not started"
-  if state.started then t = "Round " .. state.round .. " / " .. TOTAL_ROUNDS .. "  (" .. state.variant .. ")" end
-  UI.setValue("roundText", t)
+  if state.started then
+    if state.round > TOTAL_ROUNDS then t = "Game over"
+    else t = "Round " .. state.round .. "/" .. TOTAL_ROUNDS .. " " .. state.variant:gsub("_", "-") end
+  end
+  for _, id in ipairs(LAYOUT.menu.ids) do UI.setValue("roundText_" .. id, t) end
+end
+
+local menuHidden = {}
+function ui_toggle_menu(player)
+  local id = menuId(player.color)
+  menuHidden[id] = not menuHidden[id]
+  UI.setAttribute("menuBody_" .. id, "active", menuHidden[id] and "false" or "true")
+  UI.setAttribute("menu_" .. id, "height", menuHidden[id] and LAYOUT.menu.h_min or LAYOUT.menu.h)
 end
 
 function onLoad(saved)
@@ -69,14 +80,7 @@ function onLoad(saved)
     if ok and type(s) == "table" then state = s; state.owned = state.owned or {} end
   end
   Wait.time(updateRoundText, 1)
-  Wait.time(function()
-    local ok, u = pcall(unit)
-    if ok and math.abs(u - LAYOUT.tile_unit) > 0.05 then
-      print("Note: TTS tile unit is " .. u .. ", layout assumed " .. LAYOUT.tile_unit ..
-            ". Slots adapt; if boards overlap, set TILE_UNIT in tts/build.py.")
-    end
-  end, 2)
-  print("Dieabolical - rules v" .. RULES_VERSION .. ". Sit in Red, Blue, Green or Yellow. Use the menu at top left; 'Help' for the order.")
+  print("Dieabolical - rules v" .. RULES_VERSION .. ". Sit in Red, Blue, Green or Yellow. Use the menu on the right edge (drag its title, Hide/Show collapses it); 'Help' for the order.")
 end
 
 function onPlayerChangeColor(color)
@@ -169,7 +173,7 @@ local function setup(variant)
   end
   for _, s in ipairs(LAYOUT.seats) do state.owned[s.color] = SPEC.setup.dice end
   for _, s in ipairs(LAYOUT.seats) do ui_return_dice_for(s) end
-  say("Each player holds " .. SPEC.shop.start_deal .. " jokers in hand. KEEP ONE (put it face up in your joker area beside your board) " ..
+  say("Each player holds " .. SPEC.shop.start_deal .. " jokers in hand. KEEP ONE (put it face up to the right of your board: your joker area) " ..
       "and drop the other onto the joker deck. Then press 'Start'.")
   if variant == "standard" then
     say("Standard board: leave the 2 Long Arms cards (Jokers-only variant) alone.")
@@ -336,10 +340,11 @@ function ui_end_round(player)
 end
 
 function ui_help(player)
-  say("Order: 1a/1b deal starting jokers; keep one face up, drop the other on the joker deck; 2 Start. " ..
+  say("The menu panel can be dragged by its title and collapsed with Hide/Show. " ..
+      "Order: 1a/1b deal starting jokers; keep one face up, drop the other on the joker deck; 2 Start. " ..
       "Each round: Roll (select dice and press Roll to reroll; Topsy and chips by hand), Score helper, " ..
       "commit dice, bid on the Action board, resolve spaces by hand, take bought cards to your joker area, " ..
-      "then End round. Write scores with the pencil on the score sheet.", player.color)
+      "then End round. Write scores on the score sheet with the pen (drawing tool).", player.color)
 end
 
 -- ---------- score helper (base rules: no joker effects) ----------
