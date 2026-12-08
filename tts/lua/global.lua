@@ -52,10 +52,26 @@ local function ownedOf(color)
   return state.owned[color] or SPEC.setup.dice
 end
 
+-- menu panels: one per seat colour + "Other" (build.py); Hide/Show is per player
+local function menuId(color)
+  return seatFor(color) and color or "Other"
+end
+
 local function updateRoundText()
   local t = "Not started"
-  if state.started then t = "Round " .. state.round .. " / " .. TOTAL_ROUNDS .. "  (" .. state.variant .. ")" end
-  UI.setValue("roundText", t)
+  if state.started then
+    if state.round > TOTAL_ROUNDS then t = "Game over"
+    else t = "Round " .. state.round .. "/" .. TOTAL_ROUNDS .. " " .. state.variant:gsub("_", "-") end
+  end
+  for _, id in ipairs(LAYOUT.menu.ids) do UI.setValue("roundText_" .. id, t) end
+end
+
+local menuHidden = {}
+function ui_toggle_menu(player)
+  local id = menuId(player.color)
+  menuHidden[id] = not menuHidden[id]
+  UI.setAttribute("menuBody_" .. id, "active", menuHidden[id] and "false" or "true")
+  UI.setAttribute("menu_" .. id, "height", menuHidden[id] and LAYOUT.menu.h_min or LAYOUT.menu.h)
 end
 
 function onLoad(saved)
@@ -64,7 +80,7 @@ function onLoad(saved)
     if ok and type(s) == "table" then state = s; state.owned = state.owned or {} end
   end
   Wait.time(updateRoundText, 1)
-  print("Dieabolical - rules v" .. RULES_VERSION .. ". Sit in Red, Blue, Green or Yellow. Use the menu at top left; 'Help' for the order.")
+  print("Dieabolical - rules v" .. RULES_VERSION .. ". Sit in Red, Blue, Green or Yellow. Use the menu on the right edge (drag its title, Hide/Show collapses it); 'Help' for the order.")
 end
 
 function onPlayerChangeColor(color)
@@ -324,7 +340,8 @@ function ui_end_round(player)
 end
 
 function ui_help(player)
-  say("Order: 1a/1b deal starting jokers; keep one face up, drop the other on the joker deck; 2 Start. " ..
+  say("The menu panel can be dragged by its title and collapsed with Hide/Show. " ..
+      "Order: 1a/1b deal starting jokers; keep one face up, drop the other on the joker deck; 2 Start. " ..
       "Each round: Roll (select dice and press Roll to reroll; Topsy and chips by hand), Score helper, " ..
       "commit dice, bid on the Action board, resolve spaces by hand, take bought cards to your joker area, " ..
       "then End round. Write scores with the pencil on the score sheet.", player.color)

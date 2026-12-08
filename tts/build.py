@@ -20,6 +20,11 @@ TTS = ROOT / "tts"
 IMG_URL = "https://raw.githubusercontent.com/mbetzel/yahtzee-to-beat/main/dist/img/"
 TILE_UNIT = 2.0
 ART_YAW = 180
+# Global menu: a draggable, collapsible panel on the right edge (clear of the chat, the player
+# list and the left toolbars of stable and beta). One copy per seat colour plus one for the
+# other colours, so Hide/Show only affects the player who pressed it.
+MENU_W, MENU_H, MENU_H_MIN = 280, 430, 40
+OTHER_COLORS = "White|Brown|Orange|Teal|Purple|Pink|Grey|Black"
 
 # image px sizes (dist/img) -> world size in units (width, depth)
 ACTION = (1969, 1378, 16.0)
@@ -95,6 +100,24 @@ def zone(name, x, z, sx, sz, y=2.5) -> dict:
         "Locked": True,
         "Transform": tf(x, y, z, (0, 0, 0), (sx, 4, sz)),
     }
+
+
+def menu_ids() -> dict[str, str]:
+    """Menu panel id suffix -> players who see it."""
+    return {**{s[0]: s[0] for s in SEATS}, "Other": OTHER_COLORS}
+
+
+def xml_ui() -> str:
+    head, tmpl = (TTS / "lua" / "ui.xml").read_text().split("<!-- TEMPLATE")
+    tmpl = tmpl.split("-->", 1)[1].strip()
+    sizes = {"@W@": str(MENU_W), "@H@": str(MENU_H)}
+    panels = []
+    for ident, vis in menu_ids().items():
+        p = tmpl.replace("@ID@", ident).replace("@VIS@", vis)
+        for k, v in sizes.items():
+            p = p.replace(k, v)
+        panels.append(p)
+    return head + "\n".join(panels) + "\n"
 
 
 def board_point(cx, cz, yaw, fx, fy, w, h) -> tuple[float, float]:
@@ -355,6 +378,7 @@ def build() -> dict:
 
     layout = {
         "art_yaw": ART_YAW,
+        "menu": {"ids": list(menu_ids()), "h": MENU_H, "h_min": MENU_H_MIN},
         "board": {"w": pw, "h": ph},
         "seats": seats,
         "zone_deck": guid("Zone deck"),
@@ -371,12 +395,13 @@ def build() -> dict:
         f'RULES_VERSION = "{RULES_VERSION}"\nSPEC = {lua(spec_subset())}\nLAYOUT = {lua(layout)}\n'
     )
     save["LuaScript"] = header + (TTS / "lua" / "global.lua").read_text()
-    save["XmlUI"] = (TTS / "lua" / "ui.xml").read_text()
+    save["XmlUI"] = xml_ui()
     save["Rules"] = (ROOT / "README.md").read_text()
     save["SaveName"] = f"{SPEC['name']} v{RULES_VERSION}"
     save["Note"] = (
-        "Sit in Red, Blue, Green or Yellow. Menu at top left: 1 deal starting jokers, keep one, "
-        "return the other to the deck, 2 Start. Needs dist/img on GitHub main."
+        "Sit in Red, Blue, Green or Yellow. Menu on the right edge (drag its title; Hide/Show "
+        "collapses it): 1 deal starting jokers, keep one, return the other to the deck, "
+        "2 Start. Needs dist/img on GitHub main."
     )
     return save
 

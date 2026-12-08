@@ -1,6 +1,8 @@
 import json
 import math
+import re
 import struct
+import xml.etree.ElementTree as ET
 from importlib.util import module_from_spec, spec_from_file_location
 from itertools import combinations
 from pathlib import Path
@@ -190,6 +192,109 @@ def test_lua_return_dice_matches_saved_layout():
     for g, xz in placed.items():
         t = by_guid[g]["Transform"]
         assert xz == pytest.approx((t["posX"], t["posZ"]), abs=0.01), by_guid[g]["Nickname"]
+
+
+# ---------- Global menu (XmlUI) ----------
+ALL_COLORS = {
+    "White", "Brown", "Red", "Orange", "Yellow", "Green", "Teal", "Blue", "Purple", "Pink",
+    "Grey", "Black",
+}  # fmt: skip
+
+
+def _ui():
+    root = ET.fromstring("<root>" + tts_build.build()["XmlUI"] + "</root>")
+    defaults = {e.tag: e.attrib for e in root.find("Defaults")}
+    return {p.get("id"): p for p in root.findall("Panel")}, defaults
+
+
+def _attr(e, key, defaults):
+    return e.get(key, defaults.get(e.tag, {}).get(key))
+
+
+def _text_px(e, defaults):
+    # rough width of a label: 0.6 em per character (bold sans); compared with the space it has
+    return len((e.text or "").strip()) * 0.6 * float(_attr(e, "fontSize", defaults))
+
+
+def test_menu_panels_per_player_and_off_toolbars():
+    panels, _ = _ui()
+    assert set(panels) == {f"menu_{c}" for c in (*SEAT_COLORS, "Other")}
+    seen = [c for p in panels.values() for c in p.get("visibility").split("|")]
+    assert sorted(seen) == sorted(ALL_COLORS)  # every colour sees exactly one menu
+    for p in panels.values():
+        assert p.get("allowDragging") == "true"
+        assert p.get("returnToOriginalPositionWhenReleased") == "false"
+        # not under the TTS toolbars (upper left), chat (lower left) or player list (upper right)
+        assert p.get("rectAlignment") in ("MiddleRight", "MiddleLeft")
+    assert "top left" not in tts_build.build()["Note"].lower()
+
+
+def test_menu_content_fits_panel():
+    panels, defaults = _ui()
+    w, h, h_min = tts_build.MENU_W, tts_build.MENU_H, tts_build.MENU_H_MIN
+    for p in panels.values():
+        assert int(p.get("width")) == w and int(p.get("height")) == h
+        pad = [int(v) for v in p.get("padding").split()]  # left right top bottom
+        inner_w, inner_h = w - pad[0] - pad[1], h - pad[2] - pad[3]
+        outer = p.find("VerticalLayout")
+        head, body = list(outer)
+        gap = int(outer.get("spacing"))
+        head_h = int(head.get("preferredHeight"))
+        body_h = int(body.get("preferredHeight"))
+        assert head_h + gap + body_h <= inner_h, "menu taller than its panel"
+        assert h_min >= head_h + pad[2] + pad[3], "collapsed height cuts off the header"
+        rows = [int(_attr(e, "preferredHeight", defaults)) for e in body]
+        assert sum(rows) + int(body.get("spacing")) * (len(rows) - 1) <= body_h
+        for e in body:  # every label fits its row (buttons lose ~10 px to their padding)
+            assert _text_px(e, defaults) <= inner_w - (10 if e.tag == "Button" else 0), e.text
+        text, toggle = list(head)
+        room = inner_w - int(toggle.get("preferredWidth")) - int(head.get("spacing"))
+        assert len("Round 13/13 jokers-only") * 0.6 * 13 <= room  # longest text, see Lua test
+        assert _text_px(toggle, defaults) <= int(toggle.get("preferredWidth")) - 10
+
+
+def test_every_menu_click_has_a_lua_function():
+    panels, _ = _ui()
+    lua = tts_build.build()["LuaScript"]
+    handlers = {e.get("onClick") for p in panels.values() for e in p.iter() if e.get("onClick")}
+    assert len(handlers) >= 12
+    for name in handlers:
+        assert re.search(rf"^function {name}\(", lua, re.M), name
+
+
+def test_lua_menu_toggle_and_round_text():
+    lupa = pytest.importorskip("lupa")
+    save = tts_build.build()
+    rt = lupa.LuaRuntime()
+    rt.execute(SMOKE.split("-- RUN")[0])
+    rt.execute(save["LuaScript"])
+    rt.execute(
+        """
+        calls = {}
+        local function rec(...) calls[#calls + 1] = table.concat({...}, "|") end
+        UI = {setValue = rec, setAttribute = function(i, k, v) rec(i, k, tostring(v)) end}
+        Wait = {time = function(f) f() end}
+        local saved = {round = 13, started = true, variant = "jokers_only", owned = {}}
+        JSON = {decode = function() return saved end}
+        onLoad("x")
+        ui_toggle_menu({color = "Red"})
+        ui_toggle_menu({color = "Grey"})
+        ui_toggle_menu({color = "Red"})
+        """
+    )
+    calls = [str(c) for c in rt.eval("calls").values()]
+    ids = [c.split("|")[0] for c in calls if c.startswith("roundText_")]
+    assert sorted(ids) == sorted(f"roundText_{i}" for i in (*SEAT_COLORS, "Other"))
+    assert "roundText_Red|Round 13/13 jokers-only" in calls
+    h, h_min = tts_build.MENU_H, tts_build.MENU_H_MIN
+    assert calls[-6:] == [
+        "menuBody_Red|active|false",
+        f"menu_Red|height|{h_min}",
+        "menuBody_Other|active|false",  # a spectator colour has its own panel
+        f"menu_Other|height|{h_min}",
+        "menuBody_Red|active|true",
+        f"menu_Red|height|{h}",
+    ]
 
 
 def test_lua_syntax_and_score_helper():
