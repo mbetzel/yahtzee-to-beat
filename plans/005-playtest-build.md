@@ -1,5 +1,5 @@
 # 005 — Dieabolical: playtest build (plain dice, joker reworks)
-Status: built | Rules: 0.4.0 → 0.5.0 | Date: 2026-12-07
+Status: released | Rules: 0.4.0 → 0.5.0 | Date: 2026-12-07
 
 ## Goal
 Lock an initial game loop and mechanic set for physical playtesting: cut the variant dice, rework the dead or dull jokers to the user's designs, run a quick sanity sim (no balance ladder), then build PnP + TTS. Fine joker balance is deferred to a later iteration.
@@ -110,6 +110,7 @@ Answered at the proposal gate 2026-12-07 (see §Decisions): Q1 a, Q2 a, Q3 d, Q4
 - 2026-12-07 user (PnP gate): **approved**, build TTS (web app skipped). First apply: `score_sheet.joker_rows` 4 → **6** (spec + README); **keep seat tiles** (add 4 to spec components); **drop the blank write-in jokers** from the PnP and the TTS card sheet.
 - 2026-12-07 Producer: `joker_rows` 6 is also the engine cap on open joker boxes, so the 005 sim ran at cap 4. 0.5.0 is unreleased, so the change is part of 0.5.0 (no version bump). No re-sim: 5+ joker boxes are rare; 006 re-measures on cap 6. README patch: Silver Lining bonus goes on its own score-sheet row.
 - 2026-12-07 user: open the 005 PR as an **unreleased playtest build**: no CHANGELOG release entry and no `rules-v0.5.0` tag. The formal release waits until server / web catch up (release check fails on them). Merge puts `dist/img` on `main` for TTS.
+- 2026-12-08 user: **close 005 as the 0.5.0 playtest build** (CHANGELOG entry + tag `rules-v0.5.0` on main; web app / server skipped, still 0.0.0 in `spec/targets.yaml`) and start 006 from playtest feedback.
 ## Results
 Source: `sim/reports/005.md` (rules 0.5.0, seed 1, 23 configs / 54k games, 2.7 min on 8 workers, scale 1.0). Verdicts are the designer's. Joker balance is out of scope this round (§Goal), so joker misses are judged as "mechanic works / bot can't play it / structurally weak", not as balance fails. † = bot-policy artefact (see S1).
 
