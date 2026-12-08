@@ -124,7 +124,7 @@ def test_layout_on_felt_without_overlap():
             assert apart, f"{a} overlaps {b}"
 
 
-def test_tiles_not_distorted_and_sheet_unlocked():
+def test_tiles_not_distorted_and_sheet_locked():
     objs = _named()
     for o in _walk(objs.values()):
         if o["Name"] == "Custom_Tile":
@@ -132,9 +132,9 @@ def test_tiles_not_distorted_and_sheet_unlocked():
     widths = {"Action board": 16.0, "Player board Red": 11.0}
     for name, w in widths.items():
         assert _size(objs[name])[0] == pytest.approx(w, abs=0.01), name
-    sheet = objs["Score sheet (4 columns; draw with the pencil)"]
-    assert _size(sheet)[0] == pytest.approx(6.0, abs=0.01)
-    assert not sheet["Locked"]
+    sheet = objs["Score sheet (4 columns; draw on it with the pen / drawing tool)"]
+    assert _size(sheet)[0] == pytest.approx(11.15, abs=0.01)
+    assert sheet["Locked"]  # the pen only draws on locked objects
 
 
 def _image_px(board, die):

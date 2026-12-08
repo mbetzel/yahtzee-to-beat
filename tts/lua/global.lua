@@ -344,7 +344,7 @@ function ui_help(player)
       "Order: 1a/1b deal starting jokers; keep one face up, drop the other on the joker deck; 2 Start. " ..
       "Each round: Roll (select dice and press Roll to reroll; Topsy and chips by hand), Score helper, " ..
       "commit dice, bid on the Action board, resolve spaces by hand, take bought cards to your joker area, " ..
-      "then End round. Write scores with the pencil on the score sheet.", player.color)
+      "then End round. Write scores on the score sheet with the pen (drawing tool).", player.color)
 end
 
 -- ---------- score helper (base rules: no joker effects) ----------

@@ -29,12 +29,12 @@ OTHER_COLORS = "White|Brown|Orange|Teal|Purple|Pink|Grey|Black"
 # image px sizes (dist/img) -> world size in units (width, depth)
 ACTION = (1969, 1378, 16.0)
 PBOARD = (1465, 914, 11.0)
-SHEET = (1122, 1509, 6.0)
+SHEET = (1122, 1509, 11.15)  # as big as the free felt east of the action board allows
 SHOP_PITCH = 2.7
 SHOP_Z = ACTION[2] * ACTION[1] / ACTION[0] / 2 + 1.8
 DECK_POS = {"x": -11.0, "z": SHOP_Z}
-DISCARD_POS = {"x": 11.0, "z": SHOP_Z}
-LONGARMS_POS = {"x": -14.5, "z": SHOP_Z}
+DISCARD_POS = {"x": -14.5, "z": SHOP_Z}
+LONGARMS_POS = {"x": -18.0, "z": SHOP_Z}
 JOKER_AREA_W = 10.0  # beside each board, to its owner's right: room for 4 cards in a row
 JOKER_AREA_GAP = 0.4
 
@@ -262,13 +262,12 @@ def build() -> dict:
         tile(
             "Score sheet",
             "score-sheet.png",
-            13.0,
+            14.1,
             0,
             0,
             sh,
-            nick="Score sheet (4 columns; draw with the pencil)",
-            y=1.1,
-            locked=False,
+            nick="Score sheet (4 columns; draw on it with the pen / drawing tool)",
+            y=0.9,
         )
     )
 
