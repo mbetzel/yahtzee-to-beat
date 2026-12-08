@@ -140,6 +140,25 @@ def test_layout_on_felt_without_overlap():
             assert apart, f"{a} overlaps {b}"
 
 
+def test_sheet_texture_not_mirrored():
+    """TTS negates x on OBJ import (seen in game: u = 0 at -x came out mirrored). So the image's
+    top-left (u 0, v 1) must sit at the OBJ vertex with +x and far (+z), which TTS shows at the
+    far-left corner seen from Red."""
+    lines = (ROOT / "dist" / "tts" / tts_build.SHEET_MESH).read_text().splitlines()
+    verts = [[float(c) for c in ln.split()[1:]] for ln in lines if ln.startswith("v ")]
+    uvs = [[float(c) for c in ln.split()[1:]] for ln in lines if ln.startswith("vt ")]
+    top = {}
+    for ln in lines:
+        if ln.startswith("f "):
+            for ref in ln.split()[1:]:
+                vi, ti, ni = (int(i) - 1 for i in ref.split("/"))
+                if ni == 0:  # the top face (normal +y)
+                    top[tuple(verts[vi])] = uvs[ti]
+    assert len(top) == 4
+    for (x, _, z), (u, v) in top.items():
+        assert (u, v) == (1.0 if x < 0 else 0.0, 1.0 if z > 0 else 0.0), (x, z)
+
+
 def test_tiles_not_distorted_and_sheet_locked():
     objs = _named()
     for o in _walk(objs.values()):
